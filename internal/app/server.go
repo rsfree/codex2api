@@ -31,6 +31,8 @@ type server struct {
 	responses *responseStore
 	chats     *chatStore
 	slots     chan struct{}
+	// pool 仅在 pool.enabled=true 时非空；为空时 /admin 一律 404。
+	pool      *accountPool
 	wsMu      sync.Mutex
 	wsWG      sync.WaitGroup
 	wsCancels map[*websocket.Conn]websocketLifecycle
@@ -53,10 +55,17 @@ func startupLogMessage(version, address string) string {
 
 func serve(cfg config, version string) error {
 	b := newBackend(cfg)
-	if _, err := b.auth.borrow(); err != nil {
-		return preflightAuthError(err)
+	if err := b.preflight(); err != nil {
+		return err
 	}
 	s := &server{cfg: cfg, backend: b, responses: newResponseStore(cfg.MaxStored), chats: newChatStore(cfg.MaxStored)}
+	s.pool = b.pool
+	if s.pool != nil {
+		defer s.pool.stopBackground()
+		if warning := adminBindWarning(cfg); warning != "" {
+			log.Printf("pool.admin.notice %s", warning)
+		}
+	}
 	defer s.abortWebSockets()
 	if cfg.Concurrency > 0 {
 		s.slots = make(chan struct{}, cfg.Concurrency)
@@ -198,6 +207,10 @@ func (s *server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
+		s.serveAdmin(w, r)
+		return
+	}
 	if r.URL.Path != "/v1" && !strings.HasPrefix(r.URL.Path, "/v1/") {
 		http.NotFound(w, r)
 		return
@@ -271,6 +284,60 @@ func validBearer(header, key string) bool {
 	return len(got) == len(want) && subtle.ConstantTimeCompare(got, want) == 1
 }
 
+// stickyKeyFor 计算会话粘性键。优先级：显式 header > prompt_cache_key >
+// Codex 会话 header > 首条对话文本 > 客户端凭据 > 客户端 IP。
+// 返回空表示不建立绑定，走纯负载均衡。
+func stickyKeyFor(r *http.Request, payload map[string]any) string {
+	if value := strings.TrimSpace(r.Header.Get("X-Sticky-Session")); value != "" {
+		return "explicit:" + value
+	}
+	if value := strings.TrimSpace(stringValue(payload["prompt_cache_key"])); value != "" {
+		return "cache:" + value
+	}
+	for _, name := range []string{"session_id", "x-client-request-id"} {
+		if value := strings.TrimSpace(r.Header.Get(name)); value != "" {
+			return "session:" + value
+		}
+	}
+	if text := firstConversationText(payload); text != "" {
+		return "conversation:" + shortHash(text)
+	}
+	if value := r.Header.Get("Authorization"); value != "" {
+		return "client:" + shortHash(value)
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return "ip:" + host
+	}
+	return ""
+}
+
+// firstConversationText 取首条 system/user 的文本。多轮对话中首条内容不变，
+// 因此它是一个稳定的会话指纹；用它做粘性比用整段消息哈希可靠。
+func firstConversationText(payload map[string]any) string {
+	switch input := payload["input"].(type) {
+	case string:
+		return input
+	case []any:
+		for _, raw := range input {
+			item := mapAny(raw)
+			if item == nil {
+				continue
+			}
+			switch stringValue(item["role"]) {
+			case "system", "user":
+				if text := messageText(item); text != "" {
+					return text
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (s *server) requestContext(r *http.Request, payload map[string]any) context.Context {
+	return withStickyKey(r.Context(), stickyKeyFor(r, payload))
+}
+
 // Reject saturation explicitly: persistent WebSockets may retain every slot.
 func (s *server) acquireRequest(w http.ResponseWriter, r *http.Request) bool {
 	if s.slots == nil {
@@ -338,7 +405,7 @@ func (s *server) createResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
-	response, err := s.backend.collect(r.Context(), downstream)
+	response, err := s.backend.collect(s.requestContext(r, downstream), downstream)
 	if err != nil {
 		writeBackendError(w, err)
 		return
@@ -365,7 +432,7 @@ func (s *server) streamResponse(w http.ResponseWriter, r *http.Request, prepared
 	var outputs []any
 	stored := false
 	seq := 0
-	err := s.backend.stream(r.Context(), downstream, func(event map[string]any) error {
+	err := s.backend.stream(s.requestContext(r, downstream), downstream, func(event map[string]any) error {
 		eventType := stringValue(event["type"])
 		if item := mapAny(event["item"]); eventType == "response.output_item.done" && item != nil {
 			outputs = append(outputs, item)
@@ -580,7 +647,7 @@ func (s *server) chatCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
-	response, err := s.backend.collect(r.Context(), responsePayload)
+	response, err := s.backend.collect(s.requestContext(r, responsePayload), responsePayload)
 	if err != nil {
 		writeBackendError(w, err)
 		return
@@ -636,7 +703,7 @@ func (s *server) streamChat(w http.ResponseWriter, r *http.Request, responsePayl
 			emit(chatChunk(state, map[string]any{"role": "assistant"}, nil, nil, nil))
 		}
 	}
-	err := s.backend.stream(r.Context(), responsePayload, func(event map[string]any) error {
+	err := s.backend.stream(s.requestContext(r, responsePayload), responsePayload, func(event map[string]any) error {
 		typ := stringValue(event["type"])
 		// Keep the role back until the attempt is known to be producing a
 		// response, so an early failure can still be a real HTTP error.
@@ -1001,6 +1068,14 @@ func writeError(w http.ResponseWriter, status int, message, typ string, param *s
 	writeJSON(w, status, map[string]any{"error": map[string]any{"message": message, "type": typ, "param": p, "code": code}})
 }
 func writeBackendError(w http.ResponseWriter, err error) {
+	var empty *poolEmptyError
+	if errors.As(err, &empty) {
+		// 池内无可用账号属于服务端容量问题，对客户端是 503 而不是 401：
+		// 回 401 会诱导客户端换 key 重试，而换 key 并不能解决配额耗尽。
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "No upstream account is currently available. Retry later.", "api_error", nil, "no_available_account")
+		return
+	}
 	var be *backendError
 	if errors.As(err, &be) {
 		var failure *responseFailureError

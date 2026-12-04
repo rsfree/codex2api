@@ -311,6 +311,56 @@ Codex. Normal logs include authentication failure reason codes and upstream
 `401` retry decisions, but never raw credentials, tokens, or upstream response
 bodies. `--verbose` adds deeper redacted diagnostics.
 
+## Account pool
+
+One `auth.json` is a single point of failure: when its 5-hour or weekly window
+is exhausted, every client stops working. Pool mode spreads traffic across many
+Codex logins, gates requests on the upstream's own quota verdict, and switches
+accounts on the failures where switching actually helps.
+
+```toml
+[pool]
+enabled = true
+admin_token = "change-me-to-a-long-random-string"
+```
+
+```console
+$ openai-api-server-via-codex serve
+$ open http://127.0.0.1:18080/admin
+```
+
+![Account pool admin panel](docs/assets/admin-panel.png)
+
+What pool mode adds:
+
+- **Quota-aware scheduling.** Reads `GET /backend-api/wham/usage` per account and
+  classifies windows by `limit_window_seconds` (18000 = 5h, 604800 = 7d), not by
+  slot name. Gating uses `allowed` / `limit_reached`, never a rounded percentage.
+  Recovery times come from upstream `reset_at`, so an exhausted account returns
+  exactly when upstream says it will.
+- **Failure-aware switching.** Only 401-after-refresh, 429 rate limit, 429 quota
+  exhaustion, and connection failures switch accounts. `invalid_prompt`,
+  `invalid_request`, `context_length_exceeded`, and `content_filter` never
+  switch — one bad request must not walk the pool and cool down every account.
+- **Circuit breaking.** `min(30s × 2^(failures−3), 600s)` backoff with half-open
+  probing. Stale quota snapshots never block traffic.
+- **Session stickiness.** A conversation keeps the same account for 30 minutes,
+  so upstream prompt caching keeps working.
+- **Observability.** Hourly usage buckets (168h retention), per-account latency,
+  TTFT, switch counts, and a state-change event stream. Tokens in API responses
+  are always masked as `first6...last4`.
+- **Batch onboarding.** Paste one `auth.json`, several newline-separated ones, or
+  a JSON array. Duplicates are skipped by `account_id`; malformed entries do not
+  affect the rest of the batch.
+
+Pool state lives in `<state_dir>/pool/accounts.json` and `usage.json` with
+`0600` permissions and atomic `write + rename`. `pool.enabled=false` restores the
+original single-account behaviour exactly.
+
+Full configuration, REST reference, state machine, and operations runbook:
+[docs/account-pool.md](docs/account-pool.md). Container deployment:
+[DEPLOY.md](DEPLOY.md).
+
 ## Troubleshooting
 
 | Symptom or reason code | What to do |
@@ -576,7 +626,13 @@ drop_params = []
 [daemon]
 state_dir = "~/.config/openai-api-server-via-codex/run"
 stop_timeout = 10.0
+
+[pool]
+# Multi-account mode. See docs/account-pool.md.
+enabled = false
+admin_token = ""
 ```
+
 
 | Setting | Default | Purpose |
 | --- | --- | --- |

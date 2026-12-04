@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -163,10 +164,16 @@ func (a *authProvider) reload() (credentials, error) {
 }
 
 func (a *authProvider) refresh(token string) (map[string]any, error) {
+	return refreshCodexToken(a.refreshClient, token)
+}
+
+// refreshCodexToken exchanges a refresh token for new tokens. It is shared by
+// the single-account provider and the account pool so both honour one policy.
+func refreshCodexToken(client *http.Client, token string) (map[string]any, error) {
 	body, _ := json.Marshal(map[string]string{"client_id": codexClientID, "grant_type": "refresh_token", "refresh_token": token})
 	req, _ := http.NewRequest(http.MethodPost, refreshURL, strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := a.refreshClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, newAuthFailure(authCodeRefreshFailed, fmt.Sprintf("token refresh failed: %s", redactSensitive(err.Error())))
 	}
@@ -181,6 +188,17 @@ func (a *authProvider) refresh(token string) (map[string]any, error) {
 	}
 	return result, nil
 }
+
+// credentialProvider abstracts where the upstream credential comes from. The
+// single-account auth.json provider and the account pool both implement it, so
+// the backend never needs to know which one is active.
+type credentialProvider interface {
+	borrowFor(context.Context) (credentials, error)
+	reloadFor(context.Context) (credentials, error)
+}
+
+func (a *authProvider) borrowFor(context.Context) (credentials, error) { return a.borrow() }
+func (a *authProvider) reloadFor(context.Context) (credentials, error) { return a.reload() }
 
 func tokenFresh(exp float64, hasExp bool) bool {
 	return !hasExp || float64(time.Now().Unix()) < exp-30

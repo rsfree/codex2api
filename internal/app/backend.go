@@ -29,7 +29,11 @@ type backend struct {
 	cfg          config
 	streamClient *http.Client
 	client       *http.Client
-	auth         *authProvider
+	// auth 仅在单账号模式下非空，保留具体类型是为了不破坏既有测试与诊断路径。
+	auth       *authProvider
+	creds      credentialProvider
+	pool       *accountPool
+	startupErr error
 }
 type backendError struct {
 	Status  int
@@ -199,16 +203,72 @@ func failedResponseError(response map[string]any) error {
 
 func newBackend(cfg config) *backend {
 	client := &http.Client{Timeout: cfg.Timeout}
-	return &backend{
+	b := &backend{
 		cfg:    cfg,
 		client: client,
 		// stream applies cfg.Timeout between events, so a long response can finish.
 		streamClient: &http.Client{},
-		auth: &authProvider{
+	}
+	if cfg.Pool.Enabled {
+		p := newAccountPool(poolConfigFrom(cfg.Pool), newQuotaFetcher(cfg), &http.Client{Timeout: authRefreshTimeout})
+		p.setBackend(cfg.BackendURL, fmt.Sprintf("openai-api-server-via-codex/%s", cfg.ClientVersion))
+		// 持久层的加载错误不在此处直接返回：newBackend 的签名没有 error。
+		// 把它挂到 startupErr，由 preflight 统一报告，避免池半加载后继续服务。
+		b.startupErr = p.loadFromStore(newPoolStore(cfg.Pool.AccountsFile, cfg.Pool.UsageFile))
+		b.pool = p
+		b.creds = p
+	} else {
+		b.auth = &authProvider{
 			path:          cfg.AuthJSON,
 			refreshClient: &http.Client{Timeout: authRefreshTimeout},
-		},
+		}
+		b.creds = b.auth
 	}
+	return b
+}
+
+func (b *backend) borrowCredentials(ctx context.Context) (credentials, error) {
+	return b.creds.borrowFor(ctx)
+}
+
+func (b *backend) reloadCredentials(ctx context.Context) (credentials, error) {
+	return b.creds.reloadFor(ctx)
+}
+
+// runWithAccount 是池模式的唯一入口：池关闭时直通，零行为变化。
+func (b *backend) runWithAccount(ctx context.Context, fn func(context.Context) error) error {
+	if b.pool == nil {
+		return fn(ctx)
+	}
+	return b.pool.runWithRetry(ctx, fn)
+}
+
+// preflight 在开始监听前验证凭据可用性。池模式下不再要求有一个预先存在的
+// auth.json，但如果池为空则尝试把现有 auth.json 导入为第一个账号，
+// 保证老部署升级后仍能直接用。
+func (b *backend) preflight() error {
+	if b.pool != nil {
+		if b.startupErr != nil {
+			return fmt.Errorf("load account pool state: %w", b.startupErr)
+		}
+		if b.pool.size() == 0 {
+			if err := b.pool.seedFromAuthFile(b.cfg.AuthJSON); err != nil {
+				return fmt.Errorf(
+					"account pool is empty and %s could not be imported (%v); add an account through the admin API or set pool.enabled=false",
+					b.cfg.AuthJSON, err,
+				)
+			}
+			// 导入后立即落盘，升级路径下一次启动就不再依赖 auth.json 是否存在。
+			b.pool.persistAccounts()
+		}
+		b.pool.startBackground()
+		go b.pool.refreshAllQuotas()
+		return nil
+	}
+	if _, err := b.borrowCredentials(context.Background()); err != nil {
+		return preflightAuthError(err)
+	}
+	return nil
 }
 
 func (b *backend) headers(cred credentials, stream bool, requestID string) http.Header {
@@ -231,12 +291,8 @@ func (b *backend) headers(cred credentials, stream bool, requestID string) http.
 	return h
 }
 
-func (b *backend) doAuthenticated(makeRequest func(credentials) (*http.Request, error)) (*http.Response, error) {
-	return b.doAuthenticatedWith(b.client, makeRequest)
-}
-
-func (b *backend) doAuthenticatedWith(client *http.Client, makeRequest func(credentials) (*http.Request, error)) (*http.Response, error) {
-	cred, err := b.auth.borrow()
+func (b *backend) doAuthenticatedWith(ctx context.Context, client *http.Client, makeRequest func(credentials) (*http.Request, error)) (*http.Response, error) {
+	cred, err := b.borrowCredentials(ctx)
 	if err != nil {
 		logAuthFailure("request", err)
 		return nil, &backendError{401, err.Error()}
@@ -261,7 +317,7 @@ func (b *backend) doAuthenticatedWith(client *http.Client, makeRequest func(cred
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
 		previousAccessToken := cred.AccessToken
-		cred, err = b.auth.reload()
+		cred, err = b.reloadCredentials(ctx)
 		if err != nil {
 			logAuthFailure("reload_after_401", err)
 			return nil, &backendError{401, err.Error()}
@@ -321,12 +377,15 @@ func normalizeCodexPayload(prepared map[string]any, dropParams []string) map[str
 // has reached fn. Lifecycle events wait until the attempt produces output, so a
 // client never sees events from an abandoned attempt.
 func (b *backend) stream(ctx context.Context, payload map[string]any, fn func(map[string]any) error) error {
-	return b.streamWithRetries(ctx, payload, false, fn)
+	return b.runWithAccount(ctx, func(ctx context.Context) error {
+		return b.streamWithRetries(ctx, payload, false, fn)
+	})
 }
 
 // streamWithRetries holds every event until the terminal one when holdOutput is
 // set, for a caller that shows the client nothing until the response is complete.
 func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any, holdOutput bool, fn func(map[string]any) error) error {
+	state := attemptStateFrom(ctx)
 	for attempt := 0; ; attempt++ {
 		var held []map[string]any
 		var retryable, pending error
@@ -335,6 +394,7 @@ func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any,
 		commit := func() error {
 			committed = true
 			for _, event := range held {
+				state.markOutput()
 				if err := fn(event); err != nil {
 					return err
 				}
@@ -343,6 +403,7 @@ func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any,
 		}
 		err := b.streamOnce(ctx, payload, func(event map[string]any) error {
 			if committed {
+				state.markOutput()
 				return fn(event)
 			}
 			typ := stringValue(event["type"])
@@ -359,6 +420,8 @@ func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any,
 					return errRetryStream
 				}
 			case typ == "response.completed" || typ == "response.incomplete":
+				// 终态事件携带权威 usage，是 token 统计的唯一可靠来源。
+				state.recordTokens(event)
 			case holdOutput || isLifecycleEvent(typ):
 				held = append(held, event)
 				return nil
@@ -366,6 +429,7 @@ func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any,
 			if err := commit(); err != nil {
 				return err
 			}
+			state.markOutput()
 			return fn(event)
 		})
 		if committed {
@@ -421,6 +485,11 @@ func eventFailure(event map[string]any) error {
 // retries remain. Only a backend-reported failure can be transient. A stalled
 // backend is not retried, because each attempt would wait out the whole timeout.
 func (b *backend) retryDelay(err error, attempt int) (time.Duration, bool) {
+	if b.pool != nil && classifyUpstreamFailure(err).switchAccount {
+		// 池模式下，可换号的错误交给外层换号循环处理；原地重试同一个账号
+		// 只会浪费一次额度，且掩盖了该号已不可用的事实。
+		return 0, false
+	}
 	var failure *backendError
 	if attempt >= b.cfg.MaxRetries || !errors.As(err, &failure) {
 		return 0, false
@@ -464,7 +533,7 @@ func (b *backend) streamOnce(ctx context.Context, payload map[string]any, fn fun
 		}
 		return nil
 	}
-	resp, err := b.doAuthenticatedWith(b.streamClient, func(cred credentials) (*http.Request, error) {
+	resp, err := b.doAuthenticatedWith(ctx, b.streamClient, func(cred credentials) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.BackendURL+"/responses", bytes.NewReader(body))
 		if err != nil {
 			return nil, err
@@ -613,6 +682,19 @@ func validResponseStatus(status string) bool {
 }
 
 func (b *backend) collect(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var response map[string]any
+	err := b.runWithAccount(ctx, func(ctx context.Context) error {
+		var runErr error
+		response, runErr = b.collectOnce(ctx, payload)
+		return runErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func (b *backend) collectOnce(ctx context.Context, payload map[string]any) (map[string]any, error) {
 	var completed map[string]any
 	var output []any
 	var failure map[string]any
@@ -651,7 +733,18 @@ func (b *backend) collect(ctx context.Context, payload map[string]any) (map[stri
 }
 
 func (b *backend) listModels(ctx context.Context) []string {
-	resp, err := b.doAuthenticated(func(cred credentials) (*http.Request, error) {
+	var models []string
+	if err := b.runWithAccount(ctx, func(ctx context.Context) error {
+		models = b.listModelsOnce(ctx)
+		return nil
+	}); err != nil || models == nil {
+		return append([]string(nil), defaultModels...)
+	}
+	return models
+}
+
+func (b *backend) listModelsOnce(ctx context.Context) []string {
+	resp, err := b.doAuthenticatedWith(ctx, b.client, func(cred credentials) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.BackendURL+"/models?client_version="+url.QueryEscape(b.cfg.ClientVersion), nil)
 		if err != nil {
 			return nil, err
@@ -699,28 +792,37 @@ func (b *backend) proxyTo(ctx context.Context, method, baseURL, path, query stri
 		return nil, &backendError{400, "Read proxy request body failed."}
 	}
 	defer replay.Close()
-	resp, err := b.doAuthenticated(func(cred credentials) (*http.Request, error) {
-		req, err := http.NewRequestWithContext(ctx, method, target.String(), replay.Reader())
-		if err != nil {
-			return nil, err
-		}
-		req.Header = b.headers(cred, false, "")
-		for _, name := range []string{"Accept", "Content-Type", "Idempotency-Key", "OpenAI-Beta", "OpenAI-Organization", "OpenAI-Project", "OpenAI-Version"} {
-			if v := headers.Get(name); v != "" {
-				req.Header.Set(name, v)
+
+	var response *http.Response
+	err = b.runWithAccount(ctx, func(ctx context.Context) error {
+		resp, err := b.doAuthenticatedWith(ctx, b.client, func(cred credentials) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(ctx, method, target.String(), replay.Reader())
+			if err != nil {
+				return nil, err
 			}
+			req.Header = b.headers(cred, false, "")
+			for _, name := range []string{"Accept", "Content-Type", "Idempotency-Key", "OpenAI-Beta", "OpenAI-Organization", "OpenAI-Project", "OpenAI-Version"} {
+				if v := headers.Get(name); v != "" {
+					req.Header.Set(name, v)
+				}
+			}
+			return req, nil
+		})
+		if err != nil {
+			var backendErr *backendError
+			if errors.As(err, &backendErr) {
+				return err
+			}
+			return &backendError{502, "Codex backend proxy request failed."}
 		}
-		return req, nil
+		response = resp
+		return nil
 	})
 	if err != nil {
-		var backendErr *backendError
-		if errors.As(err, &backendErr) {
-			return nil, err
-		}
-		return nil, &backendError{502, "Codex backend proxy request failed."}
+		return nil, err
 	}
-	b.debugf("codex.proxy.headers status=%d", resp.StatusCode)
-	return resp, nil
+	b.debugf("codex.proxy.headers status=%d", response.StatusCode)
+	return response, nil
 }
 
 type replayBody struct {

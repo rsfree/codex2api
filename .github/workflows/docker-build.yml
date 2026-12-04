@@ -1,0 +1,215 @@
+name: Docker image
+
+# Build -> smoke -> push. A broken image can never reach the registry because
+# push is a separate step that only runs after the smoke checks pass, and only
+# on non-PR events.
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  SMOKE_PORT: "18099"
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Compute image name and tags
+        id: meta
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          image="$(echo "ghcr.io/${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          short="$(echo "$SHA" | cut -c1-7)"
+          version="$(git describe --tags --always 2>/dev/null || echo "$short")"
+
+          tags=""
+          if [ "$IS_PR" != "true" ]; then
+            tags="${image}:sha-${short}"
+            if [[ "$REF" == refs/tags/v* ]]; then
+              # v1.2.3 -> 1.2.3, 1.2, latest
+              semver="${REF_NAME#v}"
+              tags="${tags},${image}:${semver}"
+              tags="${tags},${image}:$(echo "$semver" | cut -d. -f1-2)"
+              tags="${tags},${image}:latest"
+            elif [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
+              tags="${tags},${image}:latest"
+              tags="${tags},${image}:${DEFAULT_BRANCH}"
+            else
+              branch="$(echo "$REF_NAME" | tr '/' '-')"
+              tags="${tags},${image}:${branch}"
+            fi
+          fi
+
+          {
+            echo "image=${image}"
+            echo "local=${image}:sha-${short}"
+            echo "tags=${tags}"
+            echo "version=${version}"
+            echo "revision=${short}"
+            echo "is_pr=${IS_PR}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "### Tags" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$tags" | tr ',' '\n' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build only. push:false + load:true keeps a bad image out of the registry
+      # and makes it available to the smoke step below.
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.local }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ steps.meta.outputs.revision }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test image
+        env:
+          IMAGE: ${{ steps.meta.outputs.local }}
+          API_KEY: smoke-test-key
+        run: |
+          set -euo pipefail
+          # Codex auth file with a far-future, unsigned JWT. The server parses
+          # claims only; nothing here talks to upstream.
+          mkdir -p .smoke/codex
+          python3 - <<'PY'
+          import base64, json, pathlib
+          payload = base64.urlsafe_b64encode(
+              json.dumps({"exp": 4102444800, "chatgpt_account_id": "smoke-account"}).encode()
+          ).rstrip(b"=").decode()
+          token = "smoke." + payload + ".sig"
+          doc = {
+              "auth_mode": "chatgpt",
+              "tokens": {
+                  "access_token": token,
+                  "refresh_token": "smoke-refresh",
+                  "id_token": token,
+                  "account_id": "smoke-account",
+              },
+          }
+          pathlib.Path(".smoke/codex/auth.json").write_text(json.dumps(doc))
+          PY
+          chmod -R a+rX .smoke
+
+          cleanup() { docker rm -f smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          docker run -d --name smoke \
+            -p "127.0.0.1:${SMOKE_PORT}:18080" \
+            -e OPENAI_VIA_CODEX_API_KEY="$API_KEY" \
+            -v "$PWD/.smoke/codex:/home/app/.codex:ro" \
+            "$IMAGE"
+
+          echo "waiting for /healthz"
+          for _ in $(seq 1 30); do
+            if curl -fsS --max-time 3 "http://127.0.0.1:${SMOKE_PORT}/healthz" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          health="$(curl -sS --max-time 5 "http://127.0.0.1:${SMOKE_PORT}/healthz")"
+          echo "healthz: $health"
+          [ "$health" = '{"status":"ok"}' ] || { echo "healthz payload unexpected"; docker logs smoke; exit 1; }
+
+          # Incoming API key must gate /v1/*.
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:${SMOKE_PORT}/v1/models")"
+          echo "unauthenticated /v1/models: $code"
+          [ "$code" = "401" ] || { echo "expected 401 without API key"; docker logs smoke; exit 1; }
+
+          # Pool disabled -> admin surface must not exist.
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${SMOKE_PORT}/admin/api/overview")"
+          echo "admin with pool disabled: $code"
+          [ "$code" = "404" ] || { echo "expected 404 for disabled pool"; docker logs smoke; exit 1; }
+
+          echo "smoke passed"
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.is_pr != 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Tagging and pushing happen only after the smoke step, so the registry
+      # never holds an image that failed its checks.
+      - name: Push tags
+        if: steps.meta.outputs.is_pr != 'true'
+        env:
+          LOCAL: ${{ steps.meta.outputs.local }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          set -euo pipefail
+          echo "$TAGS" | tr ',' '\n' | while read -r tag; do
+            [ -n "$tag" ] || continue
+            docker tag "$LOCAL" "$tag"
+            docker push "$tag"
+          done
+
+      - name: Save offline image
+        if: steps.meta.outputs.is_pr != 'true'
+        env:
+          LOCAL: ${{ steps.meta.outputs.local }}
+          REVISION: ${{ steps.meta.outputs.revision }}
+        run: |
+          set -euo pipefail
+          docker save "$LOCAL" | gzip -9 > "image-${REVISION}.tar.gz"
+          ls -lh "image-${REVISION}.tar.gz"
+
+      - name: Upload offline image
+        if: steps.meta.outputs.is_pr != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image-${{ steps.meta.outputs.revision }}
+          path: image-${{ steps.meta.outputs.revision }}.tar.gz
+          retention-days: 7
+
+      - name: Summary
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          LOCAL: ${{ steps.meta.outputs.local }}
+          IS_PR: ${{ steps.meta.outputs.is_pr }}
+        run: |
+          {
+            echo "### Docker image"
+            if [ "$IS_PR" = "true" ]; then
+              echo "Built and smoke-tested \`$LOCAL\`. Not pushed (pull request)."
+            else
+              echo "Pushed to \`$IMAGE\` (see Tags above) and attached an offline tarball artifact."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

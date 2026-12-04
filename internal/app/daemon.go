@@ -145,8 +145,8 @@ func sanitizePathPart(value string) string {
 }
 
 func startDaemon(cfg config, paths daemonPaths) error {
-	if _, err := newBackend(cfg).auth.borrow(); err != nil {
-		return preflightAuthError(err)
+	if err := newBackend(cfg).preflight(); err != nil {
+		return err
 	}
 	if pid := readPID(paths.PIDFile); pid > 0 {
 		if processAlive(pid) {

@@ -25,6 +25,38 @@ services:
     # user: "1000:1000"
     restart: unless-stopped
 
+  # Multi-account pool mode. Start with:
+  #   docker compose --profile pool up -d codex-pool
+  # Add accounts through the panel at http://127.0.0.1:18080/admin (add
+  # OPENAI_VIA_CODEX_BIND_HOST=0.0.0.0 and pool.admin_token if a reverse proxy
+  # is in front of it). Credentials live in ./data/pool, mounted read-write.
+  codex-pool:
+    profiles: ["pool"]
+    build:
+      context: .
+      target: runtime
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: ${OPENAI_VIA_CODEX_IMAGE:-openai-api-server-via-codex:local}
+    container_name: codex-pool
+    ports:
+      - "${OPENAI_VIA_CODEX_BIND_HOST:-127.0.0.1}:18080:18080"
+    volumes:
+      - ./data:/data
+      # Optional bootstrap: seed the pool from a host Codex login on first run.
+      # - ${CODEX_HOME:-$HOME/.codex}:/home/app/.codex:ro
+    environment:
+      OPENAI_VIA_CODEX_POOL_ENABLED: "true"
+      OPENAI_VIA_CODEX_POOL_ADMIN_TOKEN: ${OPENAI_VIA_CODEX_POOL_ADMIN_TOKEN:?set a long random admin token}
+      OPENAI_VIA_CODEX_API_KEY: ${OPENAI_VIA_CODEX_API_KEY:?set an incoming API key}
+      # OPENAI_VIA_CODEX_VERBOSE: "1"
+      # HTTPS_PROXY: http://172.17.0.1:7890
+      # HTTP_PROXY: http://172.17.0.1:7890
+      # NO_PROXY: 127.0.0.1,localhost
+    # On Linux, set this to your host UID/GID when ./data is not owned by 1000:
+    # user: "1000:1000"
+    restart: unless-stopped
+
   # One-shot login helper bundling the official Codex CLI. Not started by
   # `docker compose up`; run it on demand to create ~/.codex/auth.json without
   # installing Codex on the host:

@@ -3,6 +3,11 @@
 # Build the production server as a static Go executable.
 FROM --platform=$BUILDPLATFORM golang:1.27.3-bookworm@sha256:d9b6a1beb9474adc2a1ce842573639b44b2a0dd49b6669f51d3821baf9ec37c9 AS server-builder
 
+# Builds behind a restrictive egress (or in CN) need a mirror; keep the default
+# so ordinary builds are unaffected.
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
 WORKDIR /src
 
 COPY go.mod go.sum ./
@@ -54,15 +59,21 @@ LABEL org.opencontainers.image.title="openai-api-server-via-codex" \
 
 RUN apk add --no-cache 'ca-certificates>=20261020-r0' \
     && addgroup -g 1000 app \
-    && adduser -D -u 1000 -G app app
+    && adduser -D -u 1000 -G app app \
+    && mkdir -p /data \
+    && chown app:app /data
 
 COPY --from=server-builder /out/openai-api-server-via-codex /usr/local/bin/openai-api-server-via-codex
 
 # The Codex login is expected as a bind mount at /home/app/.codex; the server
 # reads auth.json from there and writes refreshed tokens back to it.
+# /data holds pool state (accounts.json, usage.json) and is meant to be a volume.
 ENV CODEX_HOME=/home/app/.codex \
+    OPENAI_VIA_CODEX_STATE_DIR=/data \
     OPENAI_VIA_CODEX_HOST=0.0.0.0 \
     OPENAI_VIA_CODEX_PORT=18080
+
+VOLUME ["/data"]
 
 USER app
 EXPOSE 18080

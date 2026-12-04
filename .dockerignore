@@ -21,3 +21,7 @@ AGENTS.md
 CLAUDE.md
 MANIFEST.in
 .python-version
+.smoke
+data
+image-*.tar.gz
+*.test

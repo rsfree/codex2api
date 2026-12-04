@@ -26,7 +26,7 @@ func (b *backend) dialWebSocket(ctx context.Context, incoming http.Header, query
 	if err != nil {
 		return nil, "", &backendError{400, "Invalid backend URL."}
 	}
-	cred, err := b.auth.borrow()
+	cred, err := b.borrowCredentials(ctx)
 	if err != nil {
 		logAuthFailure("websocket", err)
 		return nil, "", &backendError{401, err.Error()}
@@ -61,7 +61,7 @@ func (b *backend) dialWebSocket(ctx context.Context, incoming http.Header, query
 			}
 			log.Printf("codex.auth.unauthorized code=upstream_unauthorized stage=websocket attempt=%d action=%s", attempt+1, action)
 			if attempt == 0 {
-				cred, err = b.auth.reload()
+				cred, err = b.reloadCredentials(ctx)
 				if err != nil {
 					logAuthFailure("websocket_reload_after_401", err)
 					return nil, "", &backendError{401, err.Error()}

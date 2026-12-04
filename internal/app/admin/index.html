@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex 账号池</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --panel:#fff; --line:#e3e6ea; --text:#1c2024; --muted:#6b7480;
+    --green:#1a9c5b; --yellow:#c98a00; --orange:#d9691f; --red:#cf3b3b; --grey:#9aa2ac;
+    --accent:#2f6fed; --accent-soft:#eaf0ff;
+    font-synthesis:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--panel);
+    border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
+  header h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.2px}
+  header .spacer{flex:1}
+  header .stamp{color:var(--muted);font-variant-numeric:tabular-nums}
+  main{max-width:1440px;margin:0 auto;padding:16px 20px 60px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:16px}
+  .card > h2{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);
+    margin:0;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600}
+  .card-body{padding:14px}
+
+  .stats{display:flex;flex-wrap:wrap;gap:10px}
+  .stat{flex:1 1 132px;min-width:132px;border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+  .stat .k{color:var(--muted);font-size:11px;letter-spacing:.4px;text-transform:uppercase}
+  .stat .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
+  .stat .s{color:var(--muted);font-size:11px;margin-top:2px}
+  .state-strip{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+  .state-strip .chip{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+  .state-strip .chip b{color:var(--text);font-variant-numeric:tabular-nums}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--grey)}
+  .dot.healthy{background:var(--green)} .dot.cooling{background:var(--yellow)}
+  .dot.half_open{background:var(--orange)} .dot.quota_exhausted{background:var(--orange)}
+  .dot.auth_dead{background:var(--red)} .dot.disabled{background:var(--grey)}
+  .dot.unknown{background:#fff;border:1.5px solid var(--grey)}
+
+  textarea,input[type=text],input[type=password]{width:100%;padding:8px 10px;border:1px solid var(--line);
+    border-radius:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#fcfcfd;color:var(--text)}
+  textarea{resize:vertical;min-height:96px}
+  input[type=password]{font-family:inherit}
+  button{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--text);
+    border-radius:6px;padding:6px 12px;font-size:12px;transition:background .12s,border-color .12s}
+  button:hover{background:#f2f4f7}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.primary:hover{background:#2760d4}
+  button.danger{color:var(--red);border-color:#f0c9c9}
+  button.danger:hover{background:#fdf2f2}
+  button.tiny{padding:3px 8px;font-size:11px}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+  .row .grow{flex:1 1 320px}
+  .hint{color:var(--muted);font-size:11px;margin:6px 0 0}
+  .feedback{margin-top:10px;font-size:12px;white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace}
+  .feedback .ok{color:var(--green)} .feedback .fail{color:var(--red)} .feedback .skip{color:var(--yellow)}
+
+  .table-scroll{overflow:auto}
+  table{border-collapse:collapse;width:100%;font-size:12px}
+  th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+  th{font-weight:600;color:var(--muted);font-size:11px;letter-spacing:.4px;text-transform:uppercase;
+    background:#fafbfc;position:sticky;top:0;z-index:1}
+  tbody tr:hover{background:#fafbfd}
+  td.num{font-variant-numeric:tabular-nums}
+  .ident{display:flex;flex-direction:column;gap:2px;white-space:normal;max-width:220px}
+  .ident .label{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+  .ident .mail{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis}
+  .badge{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;background:#f0f2f5;color:var(--muted)}
+  .badge.plan{background:var(--accent-soft);color:#2456c4}
+  .state{display:flex;align-items:center;gap:6px}
+  .state small{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+
+  .quota{min-width:86px}
+  .qbar{height:4px;border-radius:2px;background:#eceff3;overflow:hidden;margin-bottom:4px}
+  .qbar span{display:block;height:100%;border-radius:2px;background:var(--green)}
+  .qbar span.warn{background:var(--yellow)} .qbar span.hot{background:var(--red)}
+  .qnum{font-variant-numeric:tabular-nums;font-size:12px}
+  .qreset{color:var(--muted);font-size:10px}
+  .qmissing{color:var(--grey);font-size:11px}
+
+  .err{color:var(--red);font-size:11px;max-width:180px;white-space:normal}
+  .actions{display:flex;gap:6px;flex-wrap:wrap}
+  .empty{padding:24px;text-align:center;color:var(--muted)}
+
+  .events{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;max-height:220px;overflow:auto}
+  .events div{padding:3px 0;border-bottom:1px dotted var(--line);display:flex;gap:10px}
+  .events time{color:var(--muted);flex:0 0 128px}
+  .events .kind{flex:0 0 130px;color:var(--accent)}
+  .events .detail{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+
+  .usage-head{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+  .usage-head .spacer{flex:1}
+  .usage-head .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .usage-head .seg button{border:0;border-radius:0;padding:4px 10px;font-size:11px}
+  .usage-head .seg button.on{background:var(--accent);color:#fff}
+  .usage-sum{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:11px}
+  .usage-sum b{color:var(--text);font-size:13px;font-variant-numeric:tabular-nums;margin-left:4px}
+  .chart{display:flex;align-items:flex-end;gap:2px;height:96px;margin-top:12px;
+    border-bottom:1px solid var(--line);padding-bottom:1px}
+  .chart .bar{flex:1 1 0;min-width:2px;background:var(--accent);opacity:.75;border-radius:1px 1px 0 0;
+    transition:opacity .12s}
+  .chart .bar:hover{opacity:1}
+  .chart .bar.zero{background:var(--line);opacity:1}
+  .chart .bar.has-fail{background:var(--orange)}
+  .chart-empty{height:96px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+
+  .banner{display:none;padding:10px 14px;border-radius:6px;background:#fdf2f2;color:var(--red);
+    border:1px solid #f0c9c9;margin-bottom:16px;font-size:12px}
+  .banner.show{display:block}
+  footer{color:var(--muted);font-size:11px;text-align:center;padding:8px 0 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>Codex 账号池</h1>
+  <span class="spacer"></span>
+  <input id="token" type="password" placeholder="admin token（未配置可留空）" style="width:220px" autocomplete="off">
+  <span class="stamp" id="stamp">—</span>
+  <button id="refresh">刷新</button>
+</header>
+
+<main>
+  <div class="banner" id="banner"></div>
+
+  <section class="card">
+    <h2>概览</h2>
+    <div class="card-body">
+      <div class="stats" id="stats"></div>
+      <div class="state-strip" id="states"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>加号</h2>
+    <div class="card-body">
+      <div class="row">
+        <div class="grow">
+          <textarea id="paste" placeholder='粘贴 auth.json 内容。支持三种形态：
+单个对象 {"auth_mode":"chatgpt","tokens":{...}}
+每行一个对象
+一个对象数组 [{...},{...}]'></textarea>
+          <p class="hint">凭据只写服务端 accounts.json（0600）。重复 account_id 会跳过，坏条目不会影响同批其他条目。</p>
+        </div>
+        <div style="flex:0 0 220px">
+          <input id="label" type="text" placeholder="备注（可选，如 team-a）">
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <button class="primary" id="submit">提交</button>
+            <button id="clear">清空</button>
+          </div>
+        </div>
+      </div>
+      <div class="feedback" id="feedback"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>账号</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr id="head"></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="empty" style="display:none">池为空。粘贴 auth.json 加号，或把 pool.enabled 设回 false。</div>
+  </section>
+
+  <section class="card">
+    <h2>用量</h2>
+    <div class="card-body">
+      <div class="usage-head">
+        <div class="usage-sum" id="usage-sum"></div>
+        <span class="spacer"></span>
+        <div class="seg" id="usage-seg">
+          <button data-window="1h">1h</button>
+          <button data-window="24h" class="on">24h</button>
+          <button data-window="7d">7d</button>
+        </div>
+      </div>
+      <div id="usage-chart"></div>
+      <p class="hint">按小时聚合，最多保留 168 小时。柱高为请求数，橙色表示该小时有失败。</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>事件</h2>
+    <div class="card-body events" id="events"></div>
+  </section>
+
+  <footer>每 3 秒轮询。配额来自 GET /backend-api/wham/usage，重置时间由上游给出，不做本地推算。</footer>
+</main>
+
+<script>
+"use strict";
+
+const MAX_EVENTS = 60;
+const stateOrder = ["healthy","half_open","unknown","cooling","quota_exhausted","auth_dead","disabled"];
+const stateLabel = {
+  healthy:"可用", half_open:"半开探测", unknown:"未验证",
+  cooling:"冷却", quota_exhausted:"配额耗尽", auth_dead:"凭据失效", disabled:"已禁用"
+};
+
+let windowKinds = [];
+let usageWindow = "24h";
+let tickCount = 0;
+let timer = null;
+
+const $ = (id) => document.getElementById(id);
+
+function token(){ return $("token").value.trim(); }
+
+async function api(path, options){
+  const opt = Object.assign({headers:{}}, options || {});
+  opt.headers = Object.assign({"Accept":"application/json"}, opt.headers);
+  const t = token();
+  if (t) opt.headers["Authorization"] = "Bearer " + t;
+  if (opt.body !== undefined && !opt.headers["Content-Type"]){
+    opt.headers["Content-Type"] = "application/json";
+  }
+  const resp = await fetch(path, opt);
+  const text = await resp.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch(e) { data = {error:text}; }
+  if (!resp.ok){
+    const message = (data && (data.error || data.message)) || ("HTTP " + resp.status);
+    const err = new Error(message);
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+
+function banner(message){
+  const node = $("banner");
+  if (!message){ node.className = "banner"; node.textContent = ""; return; }
+  node.className = "banner show";
+  node.textContent = message;
+}
+
+function fmtNum(n){
+  if (n === undefined || n === null) return "0";
+  if (n >= 1e9) return (n/1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n/1e6).toFixed(2) + "M";
+  if (n >= 1e4) return (n/1e3).toFixed(1) + "K";
+  return String(n);
+}
+
+function fmtDuration(seconds){
+  if (!seconds || seconds <= 0) return "—";
+  const d = Math.floor(seconds/86400);
+  const h = Math.floor((seconds%86400)/3600);
+  const m = Math.floor((seconds%3600)/60);
+  if (d > 0) return d + "d" + (h ? h + "h" : "");
+  if (h > 0) return h + "h" + (m ? m + "m" : "");
+  if (m > 0) return m + "m";
+  return Math.max(1, Math.floor(seconds)) + "s";
+}
+
+function fmtTime(unix){
+  if (!unix) return "—";
+  const d = new Date(unix*1000);
+  const p = (n) => String(n).padStart(2,"0");
+  return d.getFullYear() + "-" + p(d.getMonth()+1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+
+function el(tag, className, text){
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function windowKey(w){
+  return w.kind || ("window_" + w.window_seconds + "s");
+}
+
+function collectWindowKinds(accounts){
+  const map = new Map();
+  for (const acc of accounts){
+    const quota = acc.quota;
+    if (!quota || !Array.isArray(quota.windows)) continue;
+    for (const w of quota.windows){
+      const key = windowKey(w);
+      if (!map.has(key) || (w.window_seconds && w.window_seconds < map.get(key))){
+        map.set(key, w.window_seconds || 0);
+      }
+    }
+  }
+  return [...map.entries()]
+    .sort((a,b) => a[1] - b[1])
+    .map((entry) => ({kind: entry[0], seconds: entry[1]}));
+}
+
+function renderHead(){
+  const head = $("head");
+  head.textContent = "";
+  const cols = ["状态","账号","计划","并发"];
+  for (const w of windowKinds) cols.push(w.kind + " 额度");
+  cols.push("请求","成功率","Token","延迟","操作");
+  for (const c of cols) head.appendChild(el("th", null, c));
+}
+
+function quotaCell(acc, kind, now){
+  const td = el("td", "quota");
+  const quota = acc.quota;
+  if (!quota || !Array.isArray(quota.windows)){ td.appendChild(el("span","qmissing","未拉取")); return td; }
+  const w = quota.windows.find((x) => windowKey(x) === kind);
+  if (!w){ td.appendChild(el("span","qmissing","—")); return td; }
+  const pct = Math.max(0, Math.min(100, Number(w.used_percent) || 0));
+  const bar = el("div","qbar");
+  const fill = el("span", pct >= 90 ? "hot" : (pct >= 70 ? "warn" : ""));
+  fill.style.width = pct + "%";
+  bar.appendChild(fill);
+  td.appendChild(bar);
+  td.appendChild(el("div","qnum", pct.toFixed(0) + "%"));
+  const remain = (w.reset_at || 0) - now;
+  td.appendChild(el("div","qreset", remain > 0 ? fmtDuration(remain) + "后重置" : "已到重置点"));
+  if (quota.err){ td.title = "最近拉取失败：" + quota.err; }
+  return td;
+}
+
+function stateCell(acc, now){
+  const td = el("td");
+  const wrap = el("div","state");
+  wrap.appendChild(el("span","dot " + acc.state));
+  wrap.appendChild(el("span", null, stateLabel[acc.state] || acc.state));
+  td.appendChild(wrap);
+  if ((acc.state === "cooling" || acc.state === "quota_exhausted") && acc.recover_at){
+    const left = acc.recover_at - now;
+    if (left > 0) td.appendChild(el("small", null, fmtDuration(left) + "后恢复"));
+  }
+  if (acc.last_error_code){
+    td.appendChild(el("div","qreset", acc.last_error_code));
+  }
+  return td;
+}
+
+function identCell(acc){
+  const td = el("td");
+  const box = el("div","ident");
+  box.appendChild(el("span","label", acc.label || acc.email || acc.id));
+  if (acc.email && acc.email !== acc.label) box.appendChild(el("span","mail", acc.email));
+  if (acc.account_id_suffix) box.appendChild(el("span","mail","…" + acc.account_id_suffix));
+  td.appendChild(box);
+  return td;
+}
+
+function actionCell(acc){
+  const td = el("td");
+  const acts = el("div","actions");
+  const base = "/admin/api/accounts/" + encodeURIComponent(acc.id);
+
+  const probe = el("button","tiny", "探活");
+  probe.onclick = () => runOnce(probe, base + "/probe");
+  acts.appendChild(probe);
+
+  const quota = el("button","tiny", "刷额度");
+  quota.onclick = () => runOnce(quota, base + "/quota");
+  acts.appendChild(quota);
+
+  const toggle = el("button","tiny", acc.enabled ? "禁用" : "启用");
+  toggle.onclick = () => runOnce(toggle, base, {
+    method:"PATCH", body: JSON.stringify({enabled: !acc.enabled})
+  });
+  acts.appendChild(toggle);
+
+  const del = el("button","tiny danger","删除");
+  del.onclick = () => {
+    const name = acc.email || acc.label || acc.id;
+    if (!confirm("删除账号 " + name + "？此操作不可撤销。")) return;
+    runOnce(del, base, {method:"DELETE"});
+  };
+  acts.appendChild(del);
+
+  td.appendChild(acts);
+  return td;
+}
+
+async function runOnce(button, path, options){
+  button.disabled = true;
+  try {
+    await api(path, options);
+    banner("");
+    await tick();
+  } catch (err){
+    banner("操作失败：" + err.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderRows(accounts, now){
+  const tbody = $("rows");
+  tbody.textContent = "";
+  $("empty").style.display = accounts.length ? "none" : "block";
+  for (const acc of accounts){
+    const tr = el("tr");
+    tr.appendChild(stateCell(acc, now));
+    tr.appendChild(identCell(acc));
+
+    const plan = el("td");
+    plan.appendChild(el("span","badge plan", acc.plan_type || "—"));
+    tr.appendChild(plan);
+    tr.appendChild(el("td","num", String(acc.in_flight || 0)));
+
+    for (const w of windowKinds) tr.appendChild(quotaCell(acc, w.kind, now));
+
+    const usage = acc.usage || {};
+    tr.appendChild(el("td","num", fmtNum(usage.requests)));
+    const rate = usage.requests ? (usage.success / usage.requests * 100) : 0;
+    tr.appendChild(el("td","num", usage.requests ? rate.toFixed(1) + "%" : "—"));
+    const tokens = (usage.tokens && usage.tokens.total) || 0;
+    tr.appendChild(el("td","num", fmtNum(tokens)));
+    tr.appendChild(el("td","num", usage.latency_ms ? Math.round(usage.latency_ms) + "ms" : "—"));
+
+    const errors = usage.errors;
+    if (errors && Object.keys(errors).length){
+      tr.title = Object.keys(errors).map((k) => k + "×" + errors[k]).join(" ");
+    }
+    tr.appendChild(actionCell(acc));
+    tbody.appendChild(tr);
+  }
+}
+
+function renderStats(overview){
+  const stats = $("stats");
+  stats.textContent = "";
+  const total = overview.total || 0;
+  const healthy = (overview.states && overview.states.healthy) || 0;
+  const successRate = overview.requests ? (overview.success_rate * 100).toFixed(1) + "%" : "—";
+  const now = Math.floor(Date.now()/1000);
+  const items = [
+    ["账号总数", String(total), "启用 " + (overview.enabled || 0)],
+    ["可用", String(healthy), total ? Math.round(healthy/total*100) + "% of pool" : "—"],
+    ["请求", fmtNum(overview.requests), "成功 " + fmtNum(overview.success) + " / 失败 " + fmtNum(overview.failed)],
+    ["成功率", successRate, "按上游尝试计"],
+    ["Token", fmtNum((overview.tokens && overview.tokens.total) || 0), "输入 " + fmtNum((overview.tokens && overview.tokens.input) || 0)],
+    ["最近恢复", overview.earliest_recover ? fmtDuration(overview.earliest_recover - now) + "后" : "—",
+      overview.quota_enabled ? "配额门禁已启用" : "配额门禁已关闭"]
+  ];
+  for (const item of items){
+    const box = el("div","stat");
+    box.appendChild(el("div","k",item[0]));
+    box.appendChild(el("div","v",item[1]));
+    box.appendChild(el("div","s",item[2]));
+    stats.appendChild(box);
+  }
+
+  const strip = $("states");
+  strip.textContent = "";
+  for (const state of stateOrder){
+    const count = (overview.states && overview.states[state]) || 0;
+    const chip = el("div","chip");
+    chip.appendChild(el("span","dot " + state));
+    chip.appendChild(el("span", null, stateLabel[state] + " "));
+    chip.appendChild(el("b", null, String(count)));
+    strip.appendChild(chip);
+  }
+}
+
+function renderEvents(events){
+  const box = $("events");
+  box.textContent = "";
+  if (!events || !events.length){ box.appendChild(el("div", null, "暂无事件")); return; }
+  for (const ev of events.slice(0, MAX_EVENTS)){
+    const row = el("div");
+    row.appendChild(el("time", null, fmtTime(ev.at)));
+    row.appendChild(el("span","kind", ev.kind + (ev.account_id ? " " + ev.account_id.slice(0,8) : "")));
+    row.appendChild(el("span","detail", ev.detail || ""));
+    box.appendChild(row);
+  }
+}
+
+function renderUsage(data){
+  const sum = $("usage-sum");
+  sum.textContent = "";
+  const buckets = (data && data.buckets) || [];
+  const items = [
+    ["请求", fmtNum(data && data.requests)],
+    ["成功", fmtNum(data && data.success)],
+    ["失败", fmtNum(data && data.failed)],
+    ["Token", fmtNum((data && data.tokens && data.tokens.total) || 0)]
+  ];
+  for (const [k, v] of items){
+    const node = el("span", null, k);
+    node.appendChild(el("b", null, v));
+    sum.appendChild(node);
+  }
+
+  const box = $("usage-chart");
+  box.textContent = "";
+  if (!buckets.length){
+    box.appendChild(el("div","chart-empty","当前窗口没有请求"));
+    return;
+  }
+  let max = 1;
+  for (const b of buckets) max = Math.max(max, b.requests || 0);
+  const chart = el("div","chart");
+  for (const b of buckets){
+    const bar = el("div","bar");
+    const req = b.requests || 0;
+    const height = req === 0 ? 2 : Math.max(4, Math.round(req / max * 92));
+    bar.style.height = height + "px";
+    if (!req) bar.classList.add("zero");
+    else if (b.failed) bar.classList.add("has-fail");
+    bar.title = b.hour + "  请求 " + req + " / 成功 " + (b.success || 0) + " / 失败 " + (b.failed || 0) +
+      "  Token " + ((b.tokens && b.tokens.total) || 0);
+    chart.appendChild(bar);
+  }
+  box.appendChild(chart);
+}
+
+async function loadUsage(){
+  try {
+    renderUsage(await api("/admin/api/usage?window=" + usageWindow));
+  } catch (err){
+    renderUsage(null);
+  }
+}
+
+async function tick(){
+  try {
+    const results = await Promise.all([
+      api("/admin/api/overview"),
+      api("/admin/api/accounts"),
+      api("/admin/api/events?limit=" + MAX_EVENTS)
+    ]);
+    banner("");
+    const overview = results[0], accounts = results[1], events = results[2];
+    const now = Math.floor(Date.now()/1000);
+    const list = accounts.accounts || [];
+    const kinds = collectWindowKinds(list);
+    const changed = JSON.stringify(kinds) !== JSON.stringify(windowKinds);
+    windowKinds = kinds;
+    if (changed) renderHead();
+    renderStats(overview);
+    renderRows(list, now);
+    renderEvents(events.events || []);
+    // 用量趋势变化慢，每 5 个轮询周期（15s）刷新一次，省掉无意义的请求。
+    if (tickCount++ % 5 === 0) loadUsage();
+    $("stamp").textContent = new Date().toLocaleTimeString();
+  } catch (err){
+    if (err.status === 404){
+      banner("管理面不可用：账号池未启用（pool.enabled=false），或当前来源不是 loopback 且未配置 admin_token。");
+    } else if (err.status === 401){
+      banner("admin token 无效。请在右上角填入 pool.admin_token。");
+    } else {
+      banner("刷新失败：" + err.message);
+    }
+  }
+}
+
+function splitPaste(text){
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) return parsed.map((v) => JSON.stringify(v));
+    return [trimmed];
+  } catch (e){
+    return trimmed.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  }
+}
+
+async function submit(){
+  const texts = splitPaste($("paste").value);
+  const feedback = $("feedback");
+  feedback.textContent = "";
+  if (!texts.length){ feedback.appendChild(el("div","fail","没有可提交的内容")); return; }
+  const button = $("submit");
+  button.disabled = true;
+  try {
+    const result = await api("/admin/api/accounts/batch", {
+      method:"POST",
+      body: JSON.stringify({ auth_json_texts: texts })
+    });
+    const summary = el("div");
+    summary.appendChild(el("span","ok", "新增 " + result.added + "  "));
+    summary.appendChild(el("span","skip", "跳过 " + result.skipped + "  "));
+    summary.appendChild(el("span","fail", "失败 " + result.failed));
+    feedback.appendChild(summary);
+    for (const r of result.results || []){
+      if (r.status === "added") continue;
+      feedback.appendChild(el("div", r.status === "skipped" ? "skip" : "fail",
+        "第 " + (r.index + 1) + " 条：" + r.status + " — " + (r.reason || "") + (r.message ? " (" + r.message + ")" : "")));
+    }
+    const label = $("label").value.trim();
+    if (label){
+      // 批量接口按条目承载 label；这里对成功条目补一次 PATCH，
+      // 让「一个备注 + 一批凭据」仍然是一次点击完成。
+      const ids = (result.results || []).filter((r) => r.status === "added" && r.id).map((r) => r.id);
+      await Promise.all(ids.map((id) => api("/admin/api/accounts/" + encodeURIComponent(id), {
+        method:"PATCH", body: JSON.stringify({label: label})
+      }).catch(() => null)));
+    }
+    if (result.added) $("paste").value = "";
+    await tick();
+  } catch (err){
+    feedback.appendChild(el("div","fail", "提交失败：" + err.message));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("submit").onclick = submit;
+$("clear").onclick = () => { $("paste").value = ""; $("feedback").textContent = ""; };
+$("refresh").onclick = () => { tick(); loadUsage(); };
+$("usage-seg").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-window]");
+  if (!button) return;
+  usageWindow = button.dataset.window;
+  for (const node of $("usage-seg").querySelectorAll("button")){
+    node.classList.toggle("on", node === button);
+  }
+  loadUsage();
+});
+$("token").addEventListener("change", () => {
+  try { localStorage.setItem("codex_pool_token", token()); } catch(e) {}
+  tick();
+});
+
+try {
+  const saved = localStorage.getItem("codex_pool_token");
+  if (saved) $("token").value = saved;
+} catch(e) {}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden){ clearInterval(timer); timer = null; }
+  else if (!timer){ tick(); timer = setInterval(tick, 3000); }
+});
+
+tick();
+timer = setInterval(tick, 3000);
+</script>
+</body>
+</html>

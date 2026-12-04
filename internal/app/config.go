@@ -42,8 +42,78 @@ type config struct {
 	PIDFile       string
 	LogFile       string
 	StopTimeout   time.Duration
+	Pool          poolOptions
 
 	retryBaseDelay time.Duration
+}
+
+// poolOptions 是 [pool] 配置段。默认全部关闭，避免升级后行为突变；
+// config-generate 产出的模板显式写 enabled = true。
+type poolOptions struct {
+	Enabled               bool
+	AccountsFile          string
+	UsageFile             string
+	StickyTTL             time.Duration
+	StickyMaxEntries      int
+	MaxAccountAttempts    int
+	MaxAccountConcurrency int
+	FailureThreshold      int
+	CooldownBase          time.Duration
+	CooldownMax           time.Duration
+	QuotaCooldown         time.Duration
+	QuotaEnabled          bool
+	QuotaTTL              time.Duration
+	QuotaStaleTTL         time.Duration
+	QuotaInterval         time.Duration
+	ProbeEnabled          bool
+	ProbeInterval         time.Duration
+	AdminToken            string
+}
+
+func defaultPoolOptions() poolOptions {
+	stateDir := defaultStateDir()
+	// 池文件单独放 pool 子目录：既让「删池/搬池」是一个目录操作，也避免和
+	// daemon 的 pid/log 混在同一层。
+	poolDir := filepath.Join(stateDir, "pool")
+	return poolOptions{
+		Enabled:               false,
+		AccountsFile:          filepath.Join(poolDir, "accounts.json"),
+		UsageFile:             filepath.Join(poolDir, "usage.json"),
+		StickyTTL:             30 * time.Minute,
+		StickyMaxEntries:      10000,
+		MaxAccountAttempts:    3,
+		MaxAccountConcurrency: 4,
+		FailureThreshold:      3,
+		CooldownBase:          30 * time.Second,
+		CooldownMax:           10 * time.Minute,
+		QuotaCooldown:         time.Hour,
+		QuotaEnabled:          true,
+		QuotaTTL:              60 * time.Second,
+		QuotaStaleTTL:         10 * time.Minute,
+		QuotaInterval:         2 * time.Minute,
+		ProbeEnabled:          true,
+		ProbeInterval:         5 * time.Minute,
+	}
+}
+
+// poolConfigFrom 把配置段转成池运行参数。
+func poolConfigFrom(options poolOptions) poolConfig {
+	return poolConfig{
+		StickyTTL:             options.StickyTTL,
+		StickyMaxEntries:      options.StickyMaxEntries,
+		MaxAttempts:           options.MaxAccountAttempts,
+		MaxAccountConcurrency: options.MaxAccountConcurrency,
+		FailureThreshold:      options.FailureThreshold,
+		CooldownBase:          options.CooldownBase,
+		CooldownMax:           options.CooldownMax,
+		QuotaCooldown:         options.QuotaCooldown,
+		QuotaEnabled:          options.QuotaEnabled,
+		QuotaTTL:              options.QuotaTTL,
+		QuotaStaleTTL:         options.QuotaStaleTTL,
+		QuotaInterval:         options.QuotaInterval,
+		ProbeEnabled:          options.ProbeEnabled,
+		ProbeInterval:         options.ProbeInterval,
+	}
 }
 
 func defaultConfig() config {
@@ -55,6 +125,7 @@ func defaultConfig() config {
 		Timeout: 300 * time.Second, MaxStored: defaultMaxStored, Concurrency: defaultConcurrency,
 		MaxRetries: defaultMaxRetries, retryBaseDelay: retryBaseDelay,
 		StateDir: defaultStateDir(), StopTimeout: 10 * time.Second,
+		Pool: defaultPoolOptions(),
 	}
 }
 
@@ -75,6 +146,25 @@ func (c *config) applyEnvironment() {
 	c.PIDFile = envString("OPENAI_VIA_CODEX_PID_FILE", c.PIDFile)
 	c.LogFile = envString("OPENAI_VIA_CODEX_LOG_FILE", c.LogFile)
 	c.StopTimeout = time.Duration(envFloat("OPENAI_VIA_CODEX_STOP_TIMEOUT", c.StopTimeout.Seconds()) * float64(time.Second))
+
+	c.Pool.Enabled = envBool("OPENAI_VIA_CODEX_POOL_ENABLED", c.Pool.Enabled)
+	c.Pool.AccountsFile = envString("OPENAI_VIA_CODEX_POOL_ACCOUNTS_FILE", c.Pool.AccountsFile)
+	c.Pool.UsageFile = envString("OPENAI_VIA_CODEX_POOL_USAGE_FILE", c.Pool.UsageFile)
+	c.Pool.StickyTTL = time.Duration(envFloat("OPENAI_VIA_CODEX_POOL_STICKY_TTL", c.Pool.StickyTTL.Seconds()) * float64(time.Second))
+	c.Pool.StickyMaxEntries = envInt("OPENAI_VIA_CODEX_POOL_STICKY_MAX_ENTRIES", c.Pool.StickyMaxEntries)
+	c.Pool.MaxAccountAttempts = envInt("OPENAI_VIA_CODEX_POOL_MAX_ACCOUNT_ATTEMPTS", c.Pool.MaxAccountAttempts)
+	c.Pool.MaxAccountConcurrency = envInt("OPENAI_VIA_CODEX_POOL_MAX_ACCOUNT_CONCURRENCY", c.Pool.MaxAccountConcurrency)
+	c.Pool.FailureThreshold = envInt("OPENAI_VIA_CODEX_POOL_FAILURE_THRESHOLD", c.Pool.FailureThreshold)
+	c.Pool.CooldownBase = time.Duration(envFloat("OPENAI_VIA_CODEX_POOL_COOLDOWN_BASE", c.Pool.CooldownBase.Seconds()) * float64(time.Second))
+	c.Pool.CooldownMax = time.Duration(envFloat("OPENAI_VIA_CODEX_POOL_COOLDOWN_MAX", c.Pool.CooldownMax.Seconds()) * float64(time.Second))
+	c.Pool.QuotaCooldown = time.Duration(envFloat("OPENAI_VIA_CODEX_POOL_QUOTA_COOLDOWN", c.Pool.QuotaCooldown.Seconds()) * float64(time.Second))
+	c.Pool.QuotaEnabled = envBool("OPENAI_VIA_CODEX_POOL_QUOTA_ENABLED", c.Pool.QuotaEnabled)
+	c.Pool.QuotaTTL = time.Duration(envFloat("OPENAI_VIA_CODEX_POOL_QUOTA_TTL", c.Pool.QuotaTTL.Seconds()) * float64(time.Second))
+	c.Pool.QuotaStaleTTL = time.Duration(envFloat("OPENAI_VIA_CODEX_POOL_QUOTA_STALE_TTL", c.Pool.QuotaStaleTTL.Seconds()) * float64(time.Second))
+	c.Pool.QuotaInterval = time.Duration(envFloat("OPENAI_VIA_CODEX_POOL_QUOTA_INTERVAL", c.Pool.QuotaInterval.Seconds()) * float64(time.Second))
+	c.Pool.ProbeEnabled = envBool("OPENAI_VIA_CODEX_POOL_PROBE_ENABLED", c.Pool.ProbeEnabled)
+	c.Pool.ProbeInterval = time.Duration(envFloat("OPENAI_VIA_CODEX_POOL_PROBE_INTERVAL", c.Pool.ProbeInterval.Seconds()) * float64(time.Second))
+	c.Pool.AdminToken = strings.TrimSpace(envString("OPENAI_VIA_CODEX_POOL_ADMIN_TOKEN", c.Pool.AdminToken))
 }
 
 func Run(args []string, version string) error {
@@ -197,6 +287,7 @@ func runConfigGenerate(args []string) error {
 }
 
 func defaultConfigTOML() string {
+	pool := defaultPoolOptions()
 	return fmt.Sprintf(`[server]
 host = %q
 port = %d
@@ -218,7 +309,34 @@ drop_params = []
 [daemon]
 state_dir = %q
 stop_timeout = 10.0
-`, defaultHost, defaultPort, defaultModel, defaultMaxStored, defaultConcurrency, defaultMaxRetries, defaultBackendURL, defaultClient, defaultStateDir())
+
+[pool]
+# 号池默认关闭；改成 true 后必须配 admin_token，或确保只有 loopback 能访问 /admin。
+enabled = false
+accounts_file = %q
+usage_file = %q
+sticky_ttl = %.1f
+sticky_max_entries = %d
+max_account_attempts = %d
+max_account_concurrency = %d
+failure_threshold = %d
+cooldown_base = %.1f
+cooldown_max = %.1f
+quota_cooldown = %.1f
+quota_enabled = true
+quota_ttl = %.1f
+quota_stale_ttl = %.1f
+quota_interval = %.1f
+probe_enabled = true
+probe_interval = %.1f
+admin_token = ""
+`, defaultHost, defaultPort, defaultModel, defaultMaxStored, defaultConcurrency, defaultMaxRetries,
+		defaultBackendURL, defaultClient, defaultStateDir(),
+		pool.AccountsFile, pool.UsageFile, pool.StickyTTL.Seconds(), pool.StickyMaxEntries,
+		pool.MaxAccountAttempts, pool.MaxAccountConcurrency, pool.FailureThreshold,
+		pool.CooldownBase.Seconds(), pool.CooldownMax.Seconds(), pool.QuotaCooldown.Seconds(),
+		pool.QuotaTTL.Seconds(), pool.QuotaStaleTTL.Seconds(), pool.QuotaInterval.Seconds(),
+		pool.ProbeInterval.Seconds())
 }
 
 func defaultStateDir() string {
@@ -288,6 +406,26 @@ type configFile struct {
 		LogFile     *string  `toml:"log_file"`
 		StopTimeout *float64 `toml:"stop_timeout"`
 	} `toml:"daemon"`
+	Pool struct {
+		Enabled               *bool    `toml:"enabled"`
+		AccountsFile          *string  `toml:"accounts_file"`
+		UsageFile             *string  `toml:"usage_file"`
+		StickyTTL             *float64 `toml:"sticky_ttl"`
+		StickyMaxEntries      *int     `toml:"sticky_max_entries"`
+		MaxAccountAttempts    *int     `toml:"max_account_attempts"`
+		MaxAccountConcurrency *int     `toml:"max_account_concurrency"`
+		FailureThreshold      *int     `toml:"failure_threshold"`
+		CooldownBase          *float64 `toml:"cooldown_base"`
+		CooldownMax           *float64 `toml:"cooldown_max"`
+		QuotaCooldown         *float64 `toml:"quota_cooldown"`
+		QuotaEnabled          *bool    `toml:"quota_enabled"`
+		QuotaTTL              *float64 `toml:"quota_ttl"`
+		QuotaStaleTTL         *float64 `toml:"quota_stale_ttl"`
+		QuotaInterval         *float64 `toml:"quota_interval"`
+		ProbeEnabled          *bool    `toml:"probe_enabled"`
+		ProbeInterval         *float64 `toml:"probe_interval"`
+		AdminToken            *string  `toml:"admin_token"`
+	} `toml:"pool"`
 }
 
 func (file *configFile) apply(c *config) {
@@ -341,6 +479,60 @@ func (file *configFile) apply(c *config) {
 	}
 	if file.Daemon.StopTimeout != nil {
 		c.StopTimeout = time.Duration(*file.Daemon.StopTimeout * float64(time.Second))
+	}
+	if file.Pool.Enabled != nil {
+		c.Pool.Enabled = *file.Pool.Enabled
+	}
+	if file.Pool.AccountsFile != nil {
+		c.Pool.AccountsFile = *file.Pool.AccountsFile
+	}
+	if file.Pool.UsageFile != nil {
+		c.Pool.UsageFile = *file.Pool.UsageFile
+	}
+	if file.Pool.StickyTTL != nil {
+		c.Pool.StickyTTL = time.Duration(*file.Pool.StickyTTL * float64(time.Second))
+	}
+	if file.Pool.StickyMaxEntries != nil {
+		c.Pool.StickyMaxEntries = *file.Pool.StickyMaxEntries
+	}
+	if file.Pool.MaxAccountAttempts != nil {
+		c.Pool.MaxAccountAttempts = *file.Pool.MaxAccountAttempts
+	}
+	if file.Pool.MaxAccountConcurrency != nil {
+		c.Pool.MaxAccountConcurrency = *file.Pool.MaxAccountConcurrency
+	}
+	if file.Pool.FailureThreshold != nil {
+		c.Pool.FailureThreshold = *file.Pool.FailureThreshold
+	}
+	if file.Pool.CooldownBase != nil {
+		c.Pool.CooldownBase = time.Duration(*file.Pool.CooldownBase * float64(time.Second))
+	}
+	if file.Pool.CooldownMax != nil {
+		c.Pool.CooldownMax = time.Duration(*file.Pool.CooldownMax * float64(time.Second))
+	}
+	if file.Pool.QuotaCooldown != nil {
+		c.Pool.QuotaCooldown = time.Duration(*file.Pool.QuotaCooldown * float64(time.Second))
+	}
+	if file.Pool.QuotaEnabled != nil {
+		c.Pool.QuotaEnabled = *file.Pool.QuotaEnabled
+	}
+	if file.Pool.QuotaTTL != nil {
+		c.Pool.QuotaTTL = time.Duration(*file.Pool.QuotaTTL * float64(time.Second))
+	}
+	if file.Pool.QuotaStaleTTL != nil {
+		c.Pool.QuotaStaleTTL = time.Duration(*file.Pool.QuotaStaleTTL * float64(time.Second))
+	}
+	if file.Pool.QuotaInterval != nil {
+		c.Pool.QuotaInterval = time.Duration(*file.Pool.QuotaInterval * float64(time.Second))
+	}
+	if file.Pool.ProbeEnabled != nil {
+		c.Pool.ProbeEnabled = *file.Pool.ProbeEnabled
+	}
+	if file.Pool.ProbeInterval != nil {
+		c.Pool.ProbeInterval = time.Duration(*file.Pool.ProbeInterval * float64(time.Second))
+	}
+	if file.Pool.AdminToken != nil {
+		c.Pool.AdminToken = strings.TrimSpace(*file.Pool.AdminToken)
 	}
 }
 
