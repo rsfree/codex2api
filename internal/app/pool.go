@@ -746,9 +746,12 @@ func (p *accountPool) refreshQuota(acc *account, force bool) {
 		p.mu.Unlock()
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	snapshot, status, err := p.fetcher.fetch(ctx, cred)
+	fetchQuota := func(credentials credentials) (*quotaSnapshot, int, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return p.fetcher.fetch(ctx, credentials)
+	}
+	snapshot, status, err := fetchQuota(cred)
 	if status == http.StatusUnauthorized {
 		if refreshErr := p.refreshAccountToken(acc); refreshErr != nil {
 			p.markAuthDead(acc, "quota_unauthorized")
@@ -757,7 +760,9 @@ func (p *accountPool) refreshQuota(acc *account, force bool) {
 		p.mu.RLock()
 		cred = credentials{AccessToken: acc.AccessToken, AccountID: acc.AccountID}
 		p.mu.RUnlock()
-		snapshot, status, err = p.fetcher.fetch(ctx, cred)
+		// 刷新 token 与重新拉取额度必须拥有独立超时，不能复用已经
+		// 消耗过时间的 30 秒 context。
+		snapshot, status, err = fetchQuota(cred)
 	}
 	if err != nil || snapshot == nil {
 		p.recordQuotaError(acc, err)

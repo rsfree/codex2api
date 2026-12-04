@@ -296,7 +296,7 @@ func TestPublicStreamErrorMasksInternalDetails(t *testing.T) {
 	if got := publicStreamError(errors.New("secret internal detail")); got != "Internal server error." {
 		t.Fatalf("message = %q", got)
 	}
-	if got := publicStreamError(&backendError{Status: 502, Message: "redacted upstream"}); got != "redacted upstream" {
+	if got := publicStreamError(&backendError{Status: 502, Message: "redacted upstream"}); got != "Internal server error." {
 		t.Fatalf("backend message = %q", got)
 	}
 }

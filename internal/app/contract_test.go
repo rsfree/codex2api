@@ -344,8 +344,12 @@ func TestGoHTTPContractChatReportsFailedResponses(t *testing.T) {
 			assertError := func(document map[string]any) {
 				t.Helper()
 				detail := mapAny(document["error"])
-				if detail["message"] != test.message || detail["code"] != test.code {
-					t.Fatalf("error = %#v, want message %q code %v", detail, test.message, test.code)
+				wantMessage := publicFailureMessage(stringValue(test.code), test.status)
+				if test.code == nil {
+					wantMessage = publicFailureMessage("", test.status)
+				}
+				if detail["message"] != wantMessage || detail["code"] != test.code {
+					t.Fatalf("error = %#v, want sanitized message %q code %v", detail, wantMessage, test.code)
 				}
 			}
 
@@ -541,12 +545,12 @@ func TestGoHTTPContractRetriesTransientFailuresBeforeOutput(t *testing.T) {
 		attempt scriptedAttempt
 		status  int
 	}{
-		"context length":        {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "context_length_exceeded"})}}, 400},
-		"quota":                 {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "insufficient_quota"})}}, 429},
-		"usage type":            {scriptedAttempt{status: 429, body: `{"error":{"type":"usage_limit_reached","message":"limit"}}`}, 429},
-		"policy":                {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "cyber_policy"})}}, 400},
-		"long retry advice":     {scriptedAttempt{status: 500, headers: map[string]string{"Retry-After": "120"}, body: `{"error":{"message":"later"}}`}, 500},
-		"http 400":              {scriptedAttempt{status: 400, body: `{"error":{"message":"bad"}}`}, 400},
+		"context length":    {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "context_length_exceeded"})}}, 400},
+		"quota":             {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "insufficient_quota"})}}, 429},
+		"usage type":        {scriptedAttempt{status: 429, body: `{"error":{"type":"usage_limit_reached","message":"limit"}}`}, 429},
+		"policy":            {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "cyber_policy"})}}, 400},
+		"long retry advice": {scriptedAttempt{status: 500, headers: map[string]string{"Retry-After": "120"}, body: `{"error":{"message":"later"}}`}, 500},
+		"http 400":          {scriptedAttempt{status: 400, body: `{"error":{"message":"bad"}}`}, 400},
 	} {
 		t.Run("no retry for "+name, func(t *testing.T) {
 			environment, count := newScriptedAttempts(t, []scriptedAttempt{test.attempt, success}, withRetries)
@@ -573,7 +577,8 @@ func TestGoHTTPContractRetriesTransientFailuresBeforeOutput(t *testing.T) {
 		}
 	})
 
-	t.Run("retries stop at the limit", func(t *testing.T) {		environment, count := newScriptedAttempts(t, []scriptedAttempt{{events: []map[string]any{serverError}}}, withRetries)
+	t.Run("retries stop at the limit", func(t *testing.T) {
+		environment, count := newScriptedAttempts(t, []scriptedAttempt{{events: []map[string]any{serverError}}}, withRetries)
 		document := environment.json(t, http.MethodPost, "/v1/chat/completions", chat, http.StatusBadGateway)
 		if mapAny(document["error"])["code"] != "server_error" || count.Load() != 3 {
 			t.Fatalf("attempts = %d; %#v", count.Load(), document)
@@ -827,8 +832,9 @@ func TestGoHTTPContractForwardsUpstreamErrorDetails(t *testing.T) {
 				t.Fatal(err)
 			}
 			detail := mapAny(document["error"])
-			if response.StatusCode != test.status || detail["code"] != test.code || detail["type"] != test.errorType || detail["message"] != test.message || detail["param"] != test.param {
-				t.Fatalf("status = %d; %s", response.StatusCode, data)
+			wantMessage := publicFailureMessage(stringValue(test.code), test.status)
+			if response.StatusCode != test.status || detail["code"] != test.code || detail["type"] != test.errorType || detail["message"] != wantMessage || detail["param"] != test.param {
+				t.Fatalf("status = %d; sanitized body = %s", response.StatusCode, data)
 			}
 			if got := response.Header.Get("Retry-After"); got != test.retryAfter {
 				t.Fatalf("Retry-After = %q, want %q", got, test.retryAfter)
@@ -925,7 +931,7 @@ func TestGoHTTPContractImagesReportFailedResponses(t *testing.T) {
 		},
 	}}, &forwarded)
 	document := environment.json(t, http.MethodPost, "/v1/images/generations", map[string]any{"model": "gpt-image-1", "prompt": "fail"}, http.StatusTooManyRequests)
-	if detail := mapAny(document["error"]); detail["code"] != "rate_limit_exceeded" || detail["message"] != "slow down" {
+	if detail := mapAny(document["error"]); detail["code"] != "rate_limit_exceeded" || detail["message"] != "The upstream usage limit has been reached." {
 		t.Fatalf("error = %#v", document)
 	}
 }
@@ -1264,7 +1270,7 @@ func TestGoHTTPContractImagesAudioProxyAndErrors(t *testing.T) {
 		"model": "gpt-5.6-luna", "input": "FAKE_HTTP_ERROR",
 	}, http.StatusBadGateway)
 	errorMessage := stringValue(mapAny(errorResponse["error"])["message"])
-	if strings.Contains(errorMessage, "abcdefghijklmnopqrstuvwxyz") || !strings.Contains(errorMessage, "[REDACTED]") {
+	if errorMessage != "The upstream service is temporarily unavailable." {
 		t.Fatalf("unredacted backend error = %q", errorMessage)
 	}
 }

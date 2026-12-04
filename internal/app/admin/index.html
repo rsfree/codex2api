@@ -981,7 +981,7 @@ function renderUsage(data){
     ["请求", fmtNum(data && data.requests)],
     ["成功", fmtNum(data && data.success)],
     ["失败", fmtNum(data && data.failed)],
-    ["Token", fmtNum((data && data.tokens && data.tokens.total) || 0)]
+    ["Token", fmtTokens(data && data.tokens)]
   ];
   for (const [k, v] of items){
     const node = el("span", null, k);
@@ -1006,7 +1006,7 @@ function renderUsage(data){
     if (!req) bar.classList.add("zero");
     else if (b.failed) bar.classList.add("has-fail");
     bar.title = b.hour + "  请求 " + req + " / 成功 " + (b.success || 0) + " / 失败 " + (b.failed || 0) +
-      "  Token " + ((b.tokens && b.tokens.total) || 0);
+      "  Token 入/缓存/出 " + fmtTokens(b.tokens);
     chart.appendChild(bar);
   }
   box.appendChild(chart);

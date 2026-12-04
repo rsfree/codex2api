@@ -347,10 +347,12 @@ func (s *server) adminStats(w http.ResponseWriter, r *http.Request) {
 		windowDays = 7
 	case "30":
 		windowDays = 30
+	case "1":
+		windowDays = 1
 	case "90":
 		windowDays = 90
 	default:
-		adminError(w, http.StatusBadRequest, "days must be 7, 30, 90 or all")
+		adminError(w, http.StatusBadRequest, "days must be 1, 7, 30, 90 or all")
 		return
 	}
 	if s.archive == nil {

@@ -173,21 +173,21 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				errorCode = capture.errorCode
 			}
 			entry := s.requests.add(requestLogEntry{
-				At:         started.UnixMilli(),
-				Method:     r.Method,
-				Path:       path,
-				Model:      state.Model,
-				Account:    state.Account,
-				Status:     capture.statusCode(),
-				DurationMs: float64(time.Since(started).Microseconds()) / 1000,
-				TTFTMs:     float64(state.TTFT.Microseconds()) / 1000,
+				At:           started.UnixMilli(),
+				Method:       r.Method,
+				Path:         path,
+				Model:        state.Model,
+				Account:      state.Account,
+				Status:       capture.statusCode(),
+				DurationMs:   float64(time.Since(started).Microseconds()) / 1000,
+				TTFTMs:       float64(state.TTFT.Microseconds()) / 1000,
 				TokensIn:     state.TokensIn,
 				TokensOut:    state.TokensOut,
 				TokensCached: state.TokensCached,
-				Stream:     state.Stream,
-				Attempts:   state.Attempts,
-				ErrorCode:  errorCode,
-				ClientIP:   clientIP(r),
+				Stream:       state.Stream,
+				Attempts:     state.Attempts,
+				ErrorCode:    errorCode,
+				ClientIP:     clientIP(r),
 			})
 			// 聚合同步、明细异步：明细丢了不影响账，账丢了面板就瞎了。
 			s.archive.record(entry)
@@ -1192,15 +1192,58 @@ func publicErrorObject(err error) map[string]any {
 		if failure.Code != "" {
 			result["code"] = failure.Code
 		}
+		return result
+	}
+	var backend *backendError
+	if errors.As(err, &backend) {
+		switch backend.Status {
+		case http.StatusGatewayTimeout:
+			result["code"] = "stream_timeout"
+		case http.StatusBadGateway:
+			result["code"] = "stream_interrupted"
+		}
 	}
 	return result
 }
 func publicStreamError(err error) string {
-	var be *backendError
-	if errors.As(err, &be) {
-		return be.Message
+	var failure *responseFailureError
+	if errors.As(err, &failure) {
+		return publicFailureMessage(failure.Code, failure.Status)
+	}
+	var backend *backendError
+	if errors.As(err, &backend) {
+		switch backend.Message {
+		case "Codex stream closed before the response completed.":
+			return backend.Message
+		case "Codex backend stream timed out.":
+			return backend.Message
+		}
 	}
 	return "Internal server error."
+}
+
+// publicFailureMessage is the chat-adapter error boundary. Upstream messages may
+// contain request IDs, URLs, account details, or provider internals; expose only
+// stable, non-sensitive guidance while retaining the structured error code.
+func publicFailureMessage(code string, status int) string {
+	switch code {
+	case "invalid_prompt", "invalid_request", "context_length_exceeded", "unsupported_parameter":
+		return "The request is invalid. Check the request parameters."
+	case "invalid_api_key", "upstream_unauthorized":
+		return "The upstream authentication failed."
+	case "model_not_found":
+		return "The requested model was not found."
+	case "rate_limit_exceeded", "usage_limit_reached", "insufficient_quota", "usage_not_included", "credit_balance_exhausted":
+		return "The upstream usage limit has been reached."
+	case "server_is_overloaded", "policy_capacity_unavailable", "slow_down":
+		return "The upstream service is temporarily overloaded."
+	case "content_filter", "cyber_policy", "bio_policy", "misalignment_policy_violation":
+		return "The request was blocked by the upstream safety policy."
+	}
+	if status >= 500 {
+		return "The upstream service is temporarily unavailable."
+	}
+	return "The upstream request failed."
 }
 func clearSSE(w http.ResponseWriter) {
 	for _, header := range []string{"Content-Type", "Cache-Control", "Connection", "X-Accel-Buffering"} {

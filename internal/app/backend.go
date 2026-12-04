@@ -40,6 +40,10 @@ type backend struct {
 	catalogMu sync.Mutex
 	catalogAt time.Time
 	catalog   []modelInfo
+
+	// overloadCircuit 用于跨请求抑制持续过载时的重试风暴；单个请求的
+	// 退避仍由 retryDelay 决定，这里只控制新请求在上游调用前的准入。
+	overloadCircuit overloadCircuit
 }
 type backendError struct {
 	Status  int
@@ -77,6 +81,49 @@ func overloadFailure(code string) bool {
 // overloadRetryFactors 是 overload 重试间隔相对 retryBaseDelay 的倍数。
 // 长度即最大重试次数；写成变量是为了让测试把它压成零延迟。
 var overloadRetryFactors = []int{6, 15}
+
+type overloadCircuit struct {
+	mu          sync.Mutex
+	consecutive int
+	openUntil   time.Time
+	probe       bool
+}
+
+const (
+	overloadCircuitThreshold = 5
+	overloadCircuitCooldown  = 5 * time.Second
+)
+
+func (c *overloadCircuit) allow(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.openUntil.IsZero() {
+		return true
+	}
+	if now.Before(c.openUntil) || c.probe {
+		return false
+	}
+	c.probe = true
+	return true
+}
+
+func (c *overloadCircuit) report(code string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if overloadFailure(code) {
+		c.consecutive++
+		if c.consecutive >= overloadCircuitThreshold {
+			c.openUntil = now.Add(overloadCircuitCooldown)
+			c.probe = false
+		}
+		return
+	}
+	// 任意非 overload 结果都结束当前过载波。尤其是 half-open 探测：
+	// 成功或其它明确错误都必须清掉 probe，否则熔断器会永久拒绝后续请求。
+	c.consecutive = 0
+	c.openUntil = time.Time{}
+	c.probe = false
+}
 
 var (
 	errSSELimit    = errors.New("Codex SSE size limit exceeded")
@@ -423,6 +470,12 @@ func (b *backend) stream(ctx context.Context, payload map[string]any, fn func(ma
 // set, for a caller that shows the client nothing until the response is complete.
 func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any, holdOutput bool, fn func(map[string]any) error) error {
 	state := attemptStateFrom(ctx)
+	if !b.overloadCircuit.allow(time.Now()) {
+		return &responseFailureError{
+			backendError: backendError{Status: http.StatusServiceUnavailable, Message: "The upstream service is temporarily overloaded."},
+			Type:         "service_unavailable_error", Code: "server_is_overloaded",
+		}
+	}
 	for attempt := 0; ; attempt++ {
 		var held []map[string]any
 		var retryable, pending error
@@ -476,6 +529,7 @@ func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any,
 			return fn(event)
 		})
 		if committed {
+			b.overloadCircuit.report(failureCode(err), time.Now())
 			return err
 		}
 		failure := err
@@ -485,6 +539,8 @@ func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any,
 		case err == nil:
 			failure = pending
 		}
+		code := failureCode(failure)
+		b.overloadCircuit.report(code, time.Now())
 		delay, ok := b.retryDelay(failure, attempt)
 		if !ok || ctx.Err() != nil {
 			if commitErr := commit(); commitErr != nil {
