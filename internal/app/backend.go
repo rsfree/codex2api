@@ -55,12 +55,13 @@ const (
 	// overload 类失败不采信上游的 retry-after。实测（2026-12-04，plus 号）
 	// 上游稳定给 330~360 秒，而同一账号在同一秒内既有 503 又有 200：
 	// 这是逐请求的准入拒绝，不是持续封锁，等 6 分钟等于把一次瞬时抖动
-	// 放大成硬失败。改用本地短退避，上限只留 3 秒。
-	maxOverloadRetryDelay = 3 * time.Second
-	// overload 只多试一次。每次上游尝试都要 6~9 秒才下发拒绝，重试两次
-	// 会把最坏耗时推到 27 秒，逼近客户端默认超时；一次重试已把理论成功率
-	// 从约 50% 提到约 75%，是收益与耗时之间更稳的取舍。
-	maxOverloadRetries = 1
+	// 放大成硬失败。改用本地短退避，上限只留 5 秒。
+	maxOverloadRetryDelay = 5 * time.Second
+	// 重试间隔按序号放大（×retryBaseDelay，生产环境即 1.2s 与 3s）。
+	// 200ms 级别没有意义：实测过载是持续几十秒到几分钟的「波」，
+	// 间隔太短的第二次尝试几乎必然落在同一波里，白白多花 8 秒。
+	// 只重试两次是有意的：每次上游尝试要 6~9 秒才下发拒绝，再多就把
+	// 最坏耗时推到 40 秒以上，逼近客户端默认超时。
 )
 
 // overloadFailure 判断失败是否属于「上游容量准入拒绝」，而不是额度或请求错误。
@@ -72,6 +73,10 @@ func overloadFailure(code string) bool {
 	}
 	return false
 }
+
+// overloadRetryFactors 是 overload 重试间隔相对 retryBaseDelay 的倍数。
+// 长度即最大重试次数；写成变量是为了让测试把它压成零延迟。
+var overloadRetryFactors = []int{6, 15}
 
 var (
 	errSSELimit    = errors.New("Codex SSE size limit exceeded")
@@ -553,10 +558,10 @@ func (b *backend) retryDelay(err error, attempt int) (time.Duration, bool) {
 	// overload：忽略上游建议，本地短退避。attempt 已经过 MaxRetries 检查，
 	// 所以这里不会越过总尝试次数上限。
 	if overloadFailure(code) {
-		if attempt >= maxOverloadRetries {
+		if attempt >= len(overloadRetryFactors) {
 			return 0, false
 		}
-		delay := min(b.cfg.retryBaseDelay<<min(attempt+1, 6), maxOverloadRetryDelay)
+		delay := min(b.cfg.retryBaseDelay*time.Duration(overloadRetryFactors[attempt]), maxOverloadRetryDelay)
 		return time.Duration(float64(delay) * (0.9 + rand.Float64()*0.2)), true
 	}
 	if advice != "" {

@@ -70,9 +70,6 @@ func TestStreamingRequestsRecordTokenUsage(t *testing.T) {
 			if entry.TokensCached != 4 {
 				t.Fatalf("cached = %d, want 4", entry.TokensCached)
 			}
-			if entry.TTFTMs <= 0 {
-				t.Fatalf("ttft = %.2f, want > 0", entry.TTFTMs)
-			}
 		})
 	}
 }

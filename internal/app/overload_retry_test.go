@@ -52,8 +52,8 @@ func TestOverloadReports503AndRecordsErrorCode(t *testing.T) {
 		t.Fatalf("attempts = %d, want >= 1", entry.Attempts)
 	}
 	// 上游建议等 353 秒，但网关必须自己重试满 MaxRetries 次才放弃。
-	if got := count.Load(); got != 2 {
-		t.Fatalf("upstream attempts = %d, want 2", got)
+	if got := count.Load(); got != 3 {
+		t.Fatalf("upstream attempts = %d, want 3", got)
 	}
 }
 
@@ -100,8 +100,8 @@ func TestOverloadWithPoolRecordsErrorCode(t *testing.T) {
 	if entry.Account == "" {
 		t.Fatalf("account not recorded: %+v", entry)
 	}
-	if got := count.Load(); got != 2 {
-		t.Fatalf("upstream attempts = %d, want 2", got)
+	if got := count.Load(); got != 3 {
+		t.Fatalf("upstream attempts = %d, want 3", got)
 	}
 }
 
