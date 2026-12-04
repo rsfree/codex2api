@@ -12,9 +12,9 @@ services:
       OPENAI_VIA_CODEX_API_KEY: ${API_KEY}
       OPENAI_VIA_CODEX_POOL_ENABLED: "true"
       OPENAI_VIA_CODEX_POOL_ADMIN_TOKEN: ${ADMIN_TOKEN}
-      # 客户端不传 model 时用它。上游按模型分容量，gpt-5.6-luna 与
-      # gpt-6.2-sol 实测常年 server_is_overloaded，留一个能通的做兜底。
-      OPENAI_VIA_CODEX_DEFAULT_MODEL: ${DEFAULT_MODEL:-gpt-6.2-astra}
+      # 客户端不传 model 时用它。上游按模型分容量，可用性逐小时波动
+      # （同一模型两次调用结果可能不同），兜底值按当天实测在 .env 里调。
+      OPENAI_VIA_CODEX_DEFAULT_MODEL: ${DEFAULT_MODEL:-gpt-6.2-sol}
       # 快照 60s 内有效；120s 周期兜底刷新，5h/7d 窗口耗尽前就能摘号。
       OPENAI_VIA_CODEX_POOL_QUOTA_TTL: "60"
       OPENAI_VIA_CODEX_POOL_QUOTA_INTERVAL: "120"
