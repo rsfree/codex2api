@@ -54,16 +54,16 @@ NO_PROXY=127.0.0.1,localhost
 ### 方式 A：从 GHCR 拉（推荐）
 
 ```bash
-echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
-docker pull ghcr.io/<org>/<repo>:latest
+echo "$GHCR_TOKEN" | docker login ghcr.io -u rsfree --password-stdin
+docker pull ghcr.io/rsfree/codex2api:latest
 ```
 
-私有包需要先有 `read:packages` 权限的 token。`latest` 之外还有 `<branch>` 与 `sha-<7位>` 标签；打 `v*` tag 时会有语义化版本标签，生产建议锁 `sha-` 标签，回滚时精确可控。
+私有包需要先有 `read:packages` 权限的 token。分支推送产出 `<branch>` 与 `sha-<7位>` 标签，默认分支额外打 `latest`；打 `vX.Y.Z` 标签时由 release 流程产出多架构语义化版本。生产建议锁 `sha-` 标签，回滚时精确可控。
 
 ### 方式 B：本地构建
 
 ```bash
-git clone <repo> && cd codex2api
+git clone git@github.com:rsfree/codex2api.git && cd codex2api
 docker build -t codex-pool:local \
   --build-arg VERSION="$(git describe --tags --always)" \
   --build-arg REVISION="$(git rev-parse --short HEAD)" .
@@ -258,7 +258,7 @@ docker compose logs -f --tail=50 codex-pool
 
 # 回滚
 docker compose down codex-pool
-docker tag ghcr.io/<org>/<repo>:sha-<旧的7位> codex-pool:rollback
+docker tag ghcr.io/rsfree/codex2api:sha-<旧的7位> codex-pool:rollback
 # 或直接改 .env 里的镜像标签后 up -d
 ```
 

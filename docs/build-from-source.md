@@ -44,7 +44,7 @@ Go can download the module, build the command, and install it without cloning
 the repository:
 
 ```console
-$ go install github.com/hotchpotch/openai-api-server-via-codex/cmd/openai-api-server-via-codex@latest
+$ go install github.com/rsfree/codex2api/cmd/openai-api-server-via-codex@latest
 $ "$(go env GOPATH)/bin/openai-api-server-via-codex" --version
 ```
 
@@ -57,7 +57,7 @@ to invoke `openai-api-server-via-codex` without an absolute path.
 ## Build for the current machine
 
 ```console
-$ git clone https://github.com/hotchpotch/openai-api-server-via-codex.git
+$ git clone https://github.com/rsfree/codex2api.git
 $ cd openai-api-server-via-codex
 $ go mod download
 $ mkdir -p bin
@@ -83,7 +83,7 @@ those flags when producing a binary for debugging.
 ## Windows PowerShell
 
 ```powershell
-git clone https://github.com/hotchpotch/openai-api-server-via-codex.git
+git clone https://github.com/rsfree/codex2api.git
 Set-Location openai-api-server-via-codex
 go mod download
 New-Item -ItemType Directory -Force bin | Out-Null

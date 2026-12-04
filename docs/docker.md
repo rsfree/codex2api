@@ -52,18 +52,18 @@ Stable releases are published to GitHub Container Registry as a multi-platform
 public Linux image for x86_64 and ARM64. No registry login is required:
 
 ```console
-$ docker pull ghcr.io/hotchpotch/openai-api-server-via-codex:latest
+$ docker pull ghcr.io/rsfree/codex2api:latest
 ```
 
 `latest` tracks the newest stable release. Every release also has its exact Git
-tag, for example `ghcr.io/hotchpotch/openai-api-server-via-codex:v0.3.0`.
+tag, for example `ghcr.io/rsfree/codex2api:v0.3.0`.
 Prereleases publish only their exact tag and never replace `latest`.
 
 Use the published image with the repository's Compose configuration without
 building locally:
 
 ```console
-$ export OPENAI_VIA_CODEX_IMAGE=ghcr.io/hotchpotch/openai-api-server-via-codex:latest
+$ export OPENAI_VIA_CODEX_IMAGE=ghcr.io/rsfree/codex2api:latest
 $ docker compose pull openai-api-server-via-codex
 $ docker compose up --no-build -d
 ```
@@ -73,7 +73,7 @@ Or use plain Docker:
 ```console
 $ docker run --rm -p 127.0.0.1:18080:18080 \
     -v ~/.codex:/home/app/.codex \
-    ghcr.io/hotchpotch/openai-api-server-via-codex:latest
+    ghcr.io/rsfree/codex2api:latest
 ```
 
 ## Refresh images after CA security updates

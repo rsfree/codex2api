@@ -109,7 +109,7 @@ docker compose down
 ```
 
 Release container images use
-`ghcr.io/hotchpotch/openai-api-server-via-codex`. Stable release tags publish
+`ghcr.io/rsfree/codex2api`. Stable release tags publish
 both `vX.Y.Z` and `latest`; prerelease tags publish only `vX.Y.Z...`. Keep the
 manifest on `linux/amd64` and `linux/arm64`, and preserve the OCI source label
 that links the public GHCR package to this repository. Published images must be

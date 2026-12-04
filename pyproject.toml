@@ -25,9 +25,9 @@ dependencies = []
 openai-api-server-via-codex = "openai_api_server_via_codex.launcher:main"
 
 [project.urls]
-Homepage = "https://github.com/hotchpotch/openai-api-server-via-codex"
-Repository = "https://github.com/hotchpotch/openai-api-server-via-codex"
-Issues = "https://github.com/hotchpotch/openai-api-server-via-codex/issues"
+Homepage = "https://github.com/rsfree/codex2api"
+Repository = "https://github.com/rsfree/codex2api"
+Issues = "https://github.com/rsfree/codex2api/issues"
 
 [build-system]
 requires = ["setuptools>=69"]

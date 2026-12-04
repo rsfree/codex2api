@@ -1,9 +1,9 @@
 # OpenAI API Server via Codex
 
-[![CI](https://github.com/hotchpotch/openai-api-server-via-codex/actions/workflows/ci.yml/badge.svg)](https://github.com/hotchpotch/openai-api-server-via-codex/actions/workflows/ci.yml)
+[![CI](https://github.com/rsfree/codex2api/actions/workflows/ci.yml/badge.svg)](https://github.com/rsfree/codex2api/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/openai-api-server-via-codex.svg)](https://pypi.org/project/openai-api-server-via-codex/)
-[![GitHub Release](https://img.shields.io/github/v/release/hotchpotch/openai-api-server-via-codex?include_prereleases)](https://github.com/hotchpotch/openai-api-server-via-codex/releases)
-[![License](https://img.shields.io/github/license/hotchpotch/openai-api-server-via-codex)](LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/rsfree/codex2api?include_prereleases)](https://github.com/rsfree/codex2api/releases)
+[![License](https://img.shields.io/github/license/rsfree/codex2api)](LICENSE)
 
 💰 **Get an OpenAI-compatible API from your ChatGPT subscription.**
 
@@ -15,7 +15,7 @@ subscription.
 Within your Codex usage limits, you don't need a Platform API key and there are
 no per-token charges.
 
-<img width="70%" src="https://raw.githubusercontent.com/hotchpotch/openai-api-server-via-codex/main/docs/assets/quick-start.png" alt="Start the Go server with uvx, then call the OpenAI-compatible Responses API" />
+<img width="70%" src="https://raw.githubusercontent.com/rsfree/codex2api/main/docs/assets/quick-start.png" alt="Start the Go server with uvx, then call the OpenAI-compatible Responses API" />
 
 ## Quick start
 
@@ -35,11 +35,11 @@ $ uvx openai-api-server-via-codex
 Prefer another installation method? Every option runs the same Go server:
 
 - **[Standalone binary](#install-standalone-binary):** download the archive for Linux, macOS, or Windows
-  (x86_64 or ARM64) from the [latest GitHub Release](https://github.com/hotchpotch/openai-api-server-via-codex/releases/latest).
+  (x86_64 or ARM64) from the [latest GitHub Release](https://github.com/rsfree/codex2api/releases/latest).
 - **[Docker](#install-docker):** pull the public image with
-  `docker pull ghcr.io/hotchpotch/openai-api-server-via-codex:latest`.
+  `docker pull ghcr.io/rsfree/codex2api:latest`.
 - **[Go](#install-go):** build and install directly from the public module with
-  `go install github.com/hotchpotch/openai-api-server-via-codex/cmd/openai-api-server-via-codex@latest`.
+  `go install github.com/rsfree/codex2api/cmd/openai-api-server-via-codex@latest`.
 - **[Source checkout](docs/build-from-source.md#build-for-the-current-machine):** clone the repository and build it locally.
 
 See [Installation options](#installation-options) for complete commands,
@@ -181,8 +181,8 @@ Windows archives use `.zip`.
 For example, on an Apple silicon Mac:
 
 ```console
-$ curl -LO https://github.com/hotchpotch/openai-api-server-via-codex/releases/download/v0.3.0/openai-api-server-via-codex_0.3.0_darwin_arm64.tar.gz
-$ curl -LO https://github.com/hotchpotch/openai-api-server-via-codex/releases/download/v0.3.0/checksums.txt
+$ curl -LO https://github.com/rsfree/codex2api/releases/download/v0.3.0/openai-api-server-via-codex_0.3.0_darwin_arm64.tar.gz
+$ curl -LO https://github.com/rsfree/codex2api/releases/download/v0.3.0/checksums.txt
 $ grep 'darwin_arm64.tar.gz' checksums.txt | shasum -a 256 --check
 $ tar -xzf openai-api-server-via-codex_0.3.0_darwin_arm64.tar.gz
 $ ./openai-api-server-via-codex --version
@@ -199,7 +199,7 @@ retain a versioned Formula such as `openai-api-server-via-codex@0.3.0`.
 <summary><strong>Run the published Docker image or build it locally</strong></summary>
 
 Stable Linux x86_64 and ARM64 images are published at
-`ghcr.io/hotchpotch/openai-api-server-via-codex`. `latest` tracks the newest
+`ghcr.io/rsfree/codex2api`. `latest` tracks the newest
 stable release. Exact tags such as `v0.3.0` provide reproducible deployments;
 prereleases publish only their exact version tag.
 
@@ -209,10 +209,10 @@ compressed registry layers, a 21 MB local image, and roughly 4–7 MiB of idle
 memory. Exact values depend on the release, architecture, and container runtime.
 
 ```console
-$ docker pull ghcr.io/hotchpotch/openai-api-server-via-codex:latest
+$ docker pull ghcr.io/rsfree/codex2api:latest
 $ docker run --rm -p 127.0.0.1:18080:18080 \
     -v ~/.codex:/home/app/.codex \
-    ghcr.io/hotchpotch/openai-api-server-via-codex:latest
+    ghcr.io/rsfree/codex2api:latest
 ```
 
 The image does not require a registry login. The auth directory is mounted
@@ -239,7 +239,7 @@ troubleshooting.
 Go can download and install the command from its public module path:
 
 ```console
-$ go install github.com/hotchpotch/openai-api-server-via-codex/cmd/openai-api-server-via-codex@latest
+$ go install github.com/rsfree/codex2api/cmd/openai-api-server-via-codex@latest
 $ "$(go env GOPATH)/bin/openai-api-server-via-codex" --version
 ```
 

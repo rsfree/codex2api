@@ -1,4 +1,4 @@
-module github.com/hotchpotch/openai-api-server-via-codex
+module github.com/rsfree/codex2api
 
 go 1.27.3
 

@@ -203,10 +203,10 @@ private package to public cannot be reversed. Verify anonymous access, both
 architectures, and the versioned aliases:
 
 ```console
-$ docker buildx imagetools inspect ghcr.io/hotchpotch/openai-api-server-via-codex:vX.Y.Z
-$ docker pull ghcr.io/hotchpotch/openai-api-server-via-codex:vX.Y.Z
-$ docker run --rm ghcr.io/hotchpotch/openai-api-server-via-codex:vX.Y.Z --version
-$ docker buildx imagetools inspect ghcr.io/hotchpotch/openai-api-server-via-codex:latest
+$ docker buildx imagetools inspect ghcr.io/rsfree/codex2api:vX.Y.Z
+$ docker pull ghcr.io/rsfree/codex2api:vX.Y.Z
+$ docker run --rm ghcr.io/rsfree/codex2api:vX.Y.Z --version
+$ docker buildx imagetools inspect ghcr.io/rsfree/codex2api:latest
 ```
 
 Run the inspect and pull checks from a Docker configuration without GHCR

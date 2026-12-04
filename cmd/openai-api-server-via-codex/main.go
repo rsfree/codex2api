@@ -6,7 +6,7 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/hotchpotch/openai-api-server-via-codex/internal/app"
+	"github.com/rsfree/codex2api/internal/app"
 )
 
 var version = "dev"

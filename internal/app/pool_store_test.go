@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hotchpotch/openai-api-server-via-codex/internal/testutil/testauth"
+	"github.com/rsfree/codex2api/internal/testutil/testauth"
 )
 
 // authJSONFor 构造一份合法 auth.json 文本，account id 与 token 可指定。

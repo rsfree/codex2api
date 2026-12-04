@@ -1,12 +1,16 @@
 name: Docker image
 
-# Build -> smoke -> push. A broken image can never reach the registry because
-# push is a separate step that only runs after the smoke checks pass, and only
-# on non-PR events.
+# Build -> smoke -> push, in that order. A broken image can never reach the
+# registry because the push step only runs after the smoke checks pass.
+#
+# Version tags (vX.Y.Z) are owned by release.yml, which publishes the
+# multi-arch image with SBOM and provenance. This workflow covers ordinary
+# branch pushes and pull requests, so a branch commit still yields a pullable
+# image without racing release.yml for the `latest` tag.
+
 on:
   push:
     branches: [main, master]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -33,7 +37,6 @@ jobs:
       - name: Compute image name and tags
         id: meta
         env:
-          REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -47,18 +50,11 @@ jobs:
           tags=""
           if [ "$IS_PR" != "true" ]; then
             tags="${image}:sha-${short}"
-            if [[ "$REF" == refs/tags/v* ]]; then
-              # v1.2.3 -> 1.2.3, 1.2, latest
-              semver="${REF_NAME#v}"
-              tags="${tags},${image}:${semver}"
-              tags="${tags},${image}:$(echo "$semver" | cut -d. -f1-2)"
-              tags="${tags},${image}:latest"
-            elif [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            if [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
               tags="${tags},${image}:latest"
               tags="${tags},${image}:${DEFAULT_BRANCH}"
             else
-              branch="$(echo "$REF_NAME" | tr '/' '-')"
-              tags="${tags},${image}:${branch}"
+              tags="${tags},${image}:$(echo "$REF_NAME" | tr '/' '-')"
             fi
           fi
 
@@ -73,16 +69,16 @@ jobs:
 
           echo "### Tags" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          echo "$tags" | tr ',' '\n' >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$tags" ]; then echo "(pull request: not pushed)" >> "$GITHUB_STEP_SUMMARY"; else echo "$tags" | tr ',' '\n' >> "$GITHUB_STEP_SUMMARY"; fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
       # Build only. push:false + load:true keeps a bad image out of the registry
-      # and makes it available to the smoke step below.
+      # and makes it reachable by the smoke step below.
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           target: runtime
@@ -102,8 +98,8 @@ jobs:
           API_KEY: smoke-test-key
         run: |
           set -euo pipefail
-          # Codex auth file with a far-future, unsigned JWT. The server parses
-          # claims only; nothing here talks to upstream.
+          # Codex auth file holding a far-future, unsigned JWT. The server only
+          # parses claims, and nothing here talks to upstream.
           mkdir -p .smoke/codex
           python3 - <<'PY'
           import base64, json, pathlib
@@ -127,6 +123,7 @@ jobs:
           cleanup() { docker rm -f smoke >/dev/null 2>&1 || true; }
           trap cleanup EXIT
 
+          # /data is the pool state volume; keep it writable for the app user.
           docker run -d --name smoke \
             -p "127.0.0.1:${SMOKE_PORT}:18080" \
             -e OPENAI_VIA_CODEX_API_KEY="$API_KEY" \
@@ -145,12 +142,12 @@ jobs:
           echo "healthz: $health"
           [ "$health" = '{"status":"ok"}' ] || { echo "healthz payload unexpected"; docker logs smoke; exit 1; }
 
-          # Incoming API key must gate /v1/*.
+          # The incoming API key must gate /v1/*.
           code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:${SMOKE_PORT}/v1/models")"
           echo "unauthenticated /v1/models: $code"
           [ "$code" = "401" ] || { echo "expected 401 without API key"; docker logs smoke; exit 1; }
 
-          # Pool disabled -> admin surface must not exist.
+          # Pool disabled -> the admin surface must not exist.
           code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${SMOKE_PORT}/admin/api/overview")"
           echo "admin with pool disabled: $code"
           [ "$code" = "404" ] || { echo "expected 404 for disabled pool"; docker logs smoke; exit 1; }
@@ -159,7 +156,7 @@ jobs:
 
       - name: Log in to GHCR
         if: steps.meta.outputs.is_pr != 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -172,7 +169,6 @@ jobs:
         env:
           LOCAL: ${{ steps.meta.outputs.local }}
           TAGS: ${{ steps.meta.outputs.tags }}
-          IMAGE: ${{ steps.meta.outputs.image }}
         run: |
           set -euo pipefail
           echo "$TAGS" | tr ',' '\n' | while read -r tag; do
@@ -193,7 +189,7 @@ jobs:
 
       - name: Upload offline image
         if: steps.meta.outputs.is_pr != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: docker-image-${{ steps.meta.outputs.revision }}
           path: image-${{ steps.meta.outputs.revision }}.tar.gz

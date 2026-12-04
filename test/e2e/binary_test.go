@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hotchpotch/openai-api-server-via-codex/internal/testutil/codexfake"
-	"github.com/hotchpotch/openai-api-server-via-codex/internal/testutil/testauth"
+	"github.com/rsfree/codex2api/internal/testutil/codexfake"
+	"github.com/rsfree/codex2api/internal/testutil/testauth"
 )
 
 const startupMarker = "listening on http://"

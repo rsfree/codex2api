@@ -21,7 +21,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/hotchpotch/openai-api-server-via-codex/internal/testutil/testauth"
+	"github.com/rsfree/codex2api/internal/testutil/testauth"
 )
 
 func websocketTestServer(t *testing.T, handler http.HandlerFunc, mutate func(*config)) (*server, string) {
