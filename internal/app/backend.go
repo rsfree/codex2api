@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,6 +35,11 @@ type backend struct {
 	creds      credentialProvider
 	pool       *accountPool
 	startupErr error
+
+	// 模型目录缓存：面板要展示能力矩阵，而上游 /models 不宜每次点击都打。
+	catalogMu sync.Mutex
+	catalogAt time.Time
+	catalog   []modelInfo
 }
 type backendError struct {
 	Status  int

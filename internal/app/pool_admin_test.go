@@ -245,7 +245,7 @@ func TestAdminServesEmbeddedPanel(t *testing.T) {
 		t.Fatalf("status = %d", recorder.Code)
 	}
 	body := recorder.Body.String()
-	if !strings.Contains(body, "Codex 账号池") || !strings.Contains(body, "/admin/api/accounts") {
+	if !strings.Contains(body, "号池控制台") || !strings.Contains(body, "/admin/api/accounts") {
 		t.Fatal("embedded panel looks wrong")
 	}
 	if got := recorder.Header().Get("X-Content-Type-Options"); got != "nosniff" {

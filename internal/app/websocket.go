@@ -104,6 +104,8 @@ func (b *backend) dialWebSocket(ctx context.Context, incoming http.Header, query
 }
 
 func (s *server) websocketResponse(w http.ResponseWriter, r *http.Request) {
+	// 整条连接都是一次流式会话，日志里按 stream 记。
+	traceFrom(r.Context()).setStream(true)
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		writeError(w, 426, "Use a WebSocket upgrade for GET /v1/responses.", "invalid_request_error", nil, nil)
 		return

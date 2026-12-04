@@ -79,6 +79,22 @@ func (s *server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "scheduled"})
 	case route == "usage" && r.Method == http.MethodGet:
 		s.adminUsage(w, r)
+	case route == "requests" && r.Method == http.MethodGet:
+		query := r.URL.Query()
+		limit := positiveInt(query.Get("limit"))
+		if limit == 0 {
+			limit = 200
+		}
+		if limit > requestLogCapacity {
+			limit = requestLogCapacity
+		}
+		entries := s.requests.recent(limit, query.Get("model"), query.Get("status") == "failed")
+		if entries == nil {
+			entries = []requestLogEntry{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"requests": entries})
+	case route == "models" && r.Method == http.MethodGet:
+		writeJSON(w, http.StatusOK, s.adminModels(r))
 	case route == "events" && r.Method == http.MethodGet:
 		limit := positiveInt(r.URL.Query().Get("limit"))
 		if limit == 0 {

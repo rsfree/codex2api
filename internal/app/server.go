@@ -33,6 +33,8 @@ type server struct {
 	slots     chan struct{}
 	// pool 仅在 pool.enabled=true 时非空；为空时 /admin 一律 404。
 	pool      *accountPool
+	// requests 是管理面板的请求日志环形缓冲（内存，重启即丢）。
+	requests  *requestLogRing
 	wsMu      sync.Mutex
 	wsWG      sync.WaitGroup
 	wsCancels map[*websocket.Conn]websocketLifecycle
@@ -58,7 +60,7 @@ func serve(cfg config, version string) error {
 	if err := b.preflight(); err != nil {
 		return err
 	}
-	s := &server{cfg: cfg, backend: b, responses: newResponseStore(cfg.MaxStored), chats: newChatStore(cfg.MaxStored)}
+	s := &server{cfg: cfg, backend: b, responses: newResponseStore(cfg.MaxStored), chats: newChatStore(cfg.MaxStored), requests: newRequestLogRing(requestLogCapacity)}
 	s.pool = b.pool
 	if s.pool != nil {
 		defer s.pool.stopBackground()
@@ -133,6 +135,8 @@ func (s *server) shutdown(ctx context.Context, httpServer *http.Server) error {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	capture := &responseCapture{ResponseWriter: w}
 	started := time.Now()
+	trace := &requestTrace{}
+	r = r.WithContext(withTrace(r.Context(), trace))
 	if s.cfg.Verbose {
 		log.Printf("request.start method=%s path=%s query=%s", r.Method, redactSensitive(r.URL.Path), redactSensitive(r.URL.RawQuery))
 	}
@@ -143,8 +147,29 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				writeError(capture, 500, "Internal server error.", "api_error", nil, nil)
 			}
 		}
+		path := redactSensitive(r.URL.Path)
 		if r.URL.Path != "/healthz" || s.cfg.Verbose {
-			log.Printf("request.end method=%s path=%s status=%d bytes=%d duration_ms=%.1f", r.Method, redactSensitive(r.URL.Path), capture.statusCode(), capture.bytes, float64(time.Since(started).Microseconds())/1000)
+			log.Printf("request.end method=%s path=%s status=%d bytes=%d duration_ms=%.1f", r.Method, path, capture.statusCode(), capture.bytes, float64(time.Since(started).Microseconds())/1000)
+		}
+		// 面板自身的轮询不进日志：否则每 5 秒的管理请求会把真实流量淹掉。
+		if r.URL.Path != "/healthz" && !strings.HasPrefix(r.URL.Path, "/admin") {
+			state := trace.snapshot()
+			s.requests.add(requestLogEntry{
+				At:         started.UnixMilli(),
+				Method:     r.Method,
+				Path:       path,
+				Model:      state.Model,
+				Account:    state.Account,
+				Status:     capture.statusCode(),
+				DurationMs: float64(time.Since(started).Microseconds()) / 1000,
+				TTFTMs:     float64(state.TTFT.Microseconds()) / 1000,
+				TokensIn:   state.TokensIn,
+				TokensOut:  state.TokensOut,
+				Stream:     state.Stream,
+				Attempts:   state.Attempts,
+				ErrorCode:  state.ErrorCode,
+				ClientIP:   clientIP(r),
+			})
 		}
 	}()
 	s.serveHTTP(capture, r)
@@ -350,7 +375,16 @@ func firstConversationText(payload map[string]any) string {
 }
 
 func (s *server) requestContext(r *http.Request, payload map[string]any) context.Context {
-	return withStickyKey(r.Context(), stickyKeyFor(r, payload))
+	ctx := withStickyKey(r.Context(), stickyKeyFor(r, payload))
+	if trace := traceFrom(ctx); trace != nil {
+		model := stringValue(payload["model"])
+		if model == "" {
+			model = s.cfg.Model
+		}
+		trace.setModel(model)
+		trace.setStream(boolValue(payload["stream"]))
+	}
+	return ctx
 }
 
 // Reject saturation explicitly: persistent WebSockets may retain every slot.
@@ -684,6 +718,9 @@ func (s *server) chatCollection(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) streamChat(w http.ResponseWriter, r *http.Request, responsePayload, body map[string]any, legacy bool) {
 	setSSE(w)
+	// responsePayload 里没有 stream 字段（那是客户端请求体的事），
+	// 这里给请求日志补上，面板才能区分流式与一次性调用。
+	traceFrom(r.Context()).setStream(true)
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		return

@@ -3,209 +3,372 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Codex 账号池</title>
+<title>codex2api · 号池控制台</title>
 <style>
   :root{
-    --bg:#f5f6f8; --panel:#fff; --line:#e3e6ea; --text:#1c2024; --muted:#6b7480;
-    --green:#1a9c5b; --yellow:#c98a00; --orange:#d9691f; --red:#cf3b3b; --grey:#9aa2ac;
-    --accent:#2f6fed; --accent-soft:#eaf0ff;
+    --bg:#f5f6f8; --card:#fff; --line:#e4e7ec; --text:#101828; --muted:#667085;
+    --primary:#2563eb; --primary-weak:#eff4ff;
+    --ok:#059669; --ok-weak:#ecfdf3; --warn:#d97706; --warn-weak:#fffaeb;
+    --danger:#d92d20; --danger-weak:#fef3f2; --grey:#98a2b3;
+    --radius:12px; --nav-w:220px;
     font-synthesis:none;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--text);
-    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-  header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--panel);
+    font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .dim{color:var(--muted)}
+  .num{font-variant-numeric:tabular-nums}
+
+  /* ---------- 骨架 ---------- */
+  .shell{display:flex;min-height:100vh}
+  .sidebar{width:var(--nav-w);flex:0 0 var(--nav-w);background:var(--card);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+  .brand{display:flex;align-items:center;gap:10px;padding:18px 18px 14px}
+  .brand .logo{width:30px;height:30px;border-radius:8px;background:var(--primary);color:#fff;
+    display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;flex:0 0 30px}
+  .brand b{display:block;font-size:14px;letter-spacing:-.01em}
+  .brand small{display:block;color:var(--muted);font-size:11px}
+  nav{padding:6px 10px;display:flex;flex-direction:column;gap:2px}
+  nav button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:none;
+    padding:8px 10px;border-radius:8px;font-size:13px;color:var(--muted);cursor:pointer}
+  nav button:hover{background:#f4f5f7;color:var(--text)}
+  nav button.on{background:var(--primary-weak);color:var(--primary);font-weight:600}
+  nav button .ico{width:15px;text-align:center;opacity:.9}
+  .side-foot{margin-top:auto;padding:14px 16px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+  .conn{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--grey);display:inline-block;flex:0 0 7px}
+  .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--danger)}
+  .dot.healthy{background:var(--ok)} .dot.cooling{background:var(--warn)}
+  .dot.half_open{background:var(--warn)} .dot.quota_exhausted{background:var(--warn)}
+  .dot.auth_dead{background:var(--danger)} .dot.disabled{background:var(--grey)}
+  .dot.unknown{background:#fff;border:1.5px solid var(--grey);width:6px;height:6px;flex-basis:6px}
+
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .topbar{display:flex;align-items:center;gap:12px;padding:14px 24px;background:var(--card);
     border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
-  header h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.2px}
-  header .spacer{flex:1}
-  header .stamp{color:var(--muted);font-variant-numeric:tabular-nums}
-  main{max-width:1440px;margin:0 auto;padding:16px 20px 60px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:16px}
-  .card > h2{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);
-    margin:0;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600}
-  .card-body{padding:14px}
+  .topbar h1{margin:0;font-size:17px;letter-spacing:-.01em}
+  .topbar .sub{margin:1px 0 0;color:var(--muted);font-size:12px}
+  .topbar .spacer{flex:1}
+  .content{padding:20px 24px 60px;max-width:1560px;width:100%}
 
-  .stats{display:flex;flex-wrap:wrap;gap:10px}
-  .stat{flex:1 1 132px;min-width:132px;border:1px solid var(--line);border-radius:6px;padding:10px 12px}
-  .stat .k{color:var(--muted);font-size:11px;letter-spacing:.4px;text-transform:uppercase}
-  .stat .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
-  .stat .s{color:var(--muted);font-size:11px;margin-top:2px}
-  .state-strip{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
-  .state-strip .chip{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
-  .state-strip .chip b{color:var(--text);font-variant-numeric:tabular-nums}
-  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--grey)}
-  .dot.healthy{background:var(--green)} .dot.cooling{background:var(--yellow)}
-  .dot.half_open{background:var(--orange)} .dot.quota_exhausted{background:var(--orange)}
-  .dot.auth_dead{background:var(--red)} .dot.disabled{background:var(--grey)}
-  .dot.unknown{background:#fff;border:1.5px solid var(--grey)}
-
-  textarea,input[type=text],input[type=password]{width:100%;padding:8px 10px;border:1px solid var(--line);
-    border-radius:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#fcfcfd;color:var(--text)}
-  textarea{resize:vertical;min-height:96px}
-  input[type=password]{font-family:inherit}
-  button{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--text);
-    border-radius:6px;padding:6px 12px;font-size:12px;transition:background .12s,border-color .12s}
-  button:hover{background:#f2f4f7}
-  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-  button.primary:hover{background:#2760d4}
-  button.danger{color:var(--red);border-color:#f0c9c9}
-  button.danger:hover{background:#fdf2f2}
-  button.tiny{padding:3px 8px;font-size:11px}
+  /* ---------- 通用控件 ---------- */
+  input[type=text],input[type=password],select,textarea{border:1px solid var(--line);border-radius:8px;
+    background:#fff;color:var(--text);font-size:12px;padding:7px 10px}
+  input[type=password],input[type=text]{font-family:inherit}
+  textarea{width:100%;min-height:96px;resize:vertical;
+    font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+  select{cursor:pointer}
+  button{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--text);border-radius:8px;
+    padding:6px 12px;font-size:12px;transition:background .12s,border-color .12s}
+  button:hover{background:#f4f5f7}
+  button.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+  button.primary:hover{background:#1d4fd8}
+  button.danger{color:var(--danger);border-color:#f3c6c2}
+  button.danger:hover{background:var(--danger-weak)}
+  button.tiny{padding:3px 8px;font-size:11px;border-radius:6px}
   button:disabled{opacity:.5;cursor:not-allowed}
-  .row{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
-  .row .grow{flex:1 1 320px}
-  .hint{color:var(--muted);font-size:11px;margin:6px 0 0}
-  .feedback{margin-top:10px;font-size:12px;white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace}
-  .feedback .ok{color:var(--green)} .feedback .fail{color:var(--red)} .feedback .skip{color:var(--yellow)}
+  .btn-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 
-  .table-scroll{overflow:auto}
+  /* ---------- 卡片 ---------- */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:16px;
+    box-shadow:0 1px 2px rgba(16,24,40,.03)}
+  .card > h2{margin:0;padding:13px 18px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600;
+    display:flex;align-items:center;gap:8px}
+  .card > h2 .spacer{flex:1}
+  .card > h2 small{font-weight:400;color:var(--muted);font-size:11px}
+  .card-body{padding:16px 18px}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
+  .stat{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fcfcfd}
+  .stat .k{color:var(--muted);font-size:11px;letter-spacing:.03em}
+  .stat .v{font-size:22px;font-weight:600;letter-spacing:-.02em;margin-top:3px;font-variant-numeric:tabular-nums}
+  .stat .s{color:var(--muted);font-size:11px;margin-top:3px}
+
+  .strip{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;padding-top:13px;border-top:1px dashed var(--line)}
+  .chip{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+  .chip b{color:var(--text);font-variant-numeric:tabular-nums}
+
+  /* ---------- 表格 ---------- */
+  .table-scroll{overflow:auto;max-width:100%}
   table{border-collapse:collapse;width:100%;font-size:12px}
-  th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
-  th{font-weight:600;color:var(--muted);font-size:11px;letter-spacing:.4px;text-transform:uppercase;
-    background:#fafbfc;position:sticky;top:0;z-index:1}
+  th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+  th{font-weight:600;color:var(--muted);font-size:11px;letter-spacing:.03em;background:#fafbfc;
+    position:sticky;top:0;z-index:1}
   tbody tr:hover{background:#fafbfd}
-  td.num{font-variant-numeric:tabular-nums}
-  .ident{display:flex;flex-direction:column;gap:2px;white-space:normal;max-width:220px}
+  tbody tr:last-child td{border-bottom:0}
+  .empty-row{text-align:center;color:var(--muted);padding:28px 0}
+
+  .ident{display:flex;flex-direction:column;gap:2px;white-space:normal;max-width:230px}
   .ident .label{font-weight:600;overflow:hidden;text-overflow:ellipsis}
   .ident .mail{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis}
-  .badge{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;background:#f0f2f5;color:var(--muted)}
-  .badge.plan{background:var(--accent-soft);color:#2456c4}
+  .badge{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;background:#f2f4f7;color:var(--muted)}
+  .badge.plan{background:var(--primary-weak);color:#2456c4}
+  .pill{display:inline-block;padding:1px 7px;border-radius:9px;font-size:11px;font-variant-numeric:tabular-nums}
+  .pill.ok{background:var(--ok-weak);color:var(--ok)}
+  .pill.warn{background:var(--warn-weak);color:var(--warn)}
+  .pill.bad{background:var(--danger-weak);color:var(--danger)}
   .state{display:flex;align-items:center;gap:6px}
-  .state small{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 
-  .quota{min-width:86px}
-  .qbar{height:4px;border-radius:2px;background:#eceff3;overflow:hidden;margin-bottom:4px}
-  .qbar span{display:block;height:100%;border-radius:2px;background:var(--green)}
-  .qbar span.warn{background:var(--yellow)} .qbar span.hot{background:var(--red)}
+  .quota{min-width:88px}
+  .qbar{height:4px;border-radius:2px;background:#eef0f3;overflow:hidden;margin-bottom:4px}
+  .qbar span{display:block;height:100%;border-radius:2px;background:var(--ok)}
+  .qbar span.warn{background:var(--warn)} .qbar span.hot{background:var(--danger)}
   .qnum{font-variant-numeric:tabular-nums;font-size:12px}
   .qreset{color:var(--muted);font-size:10px}
   .qmissing{color:var(--grey);font-size:11px}
+  .err{color:var(--danger);font-size:11px;max-width:170px;white-space:normal}
+  .actions{display:flex;gap:5px;flex-wrap:wrap}
 
-  .err{color:var(--red);font-size:11px;max-width:180px;white-space:normal}
-  .actions{display:flex;gap:6px;flex-wrap:wrap}
-  .empty{padding:24px;text-align:center;color:var(--muted)}
+  /* ---------- 视图 ---------- */
+  .view{display:none}
+  .view.on{display:block}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .toolbar .spacer{flex:1}
+  .hint{color:var(--muted);font-size:11px;margin:8px 0 0}
+  .feedback{margin-top:10px;font-size:12px;white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace}
+  .feedback .ok{color:var(--ok)} .feedback .fail{color:var(--danger)} .feedback .skip{color:var(--warn)}
 
-  .events{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;max-height:220px;overflow:auto}
-  .events div{padding:3px 0;border-bottom:1px dotted var(--line);display:flex;gap:10px}
-  .events time{color:var(--muted);flex:0 0 128px}
-  .events .kind{flex:0 0 130px;color:var(--accent)}
-  .events .detail{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+  .events{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}
+  .events div{padding:5px 0;border-bottom:1px dotted var(--line);display:flex;gap:12px}
+  .events div:last-child{border-bottom:0}
+  .events time{color:var(--muted);flex:0 0 130px}
+  .events .kind{flex:0 0 150px;color:var(--primary)}
+  .events .detail{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-  .usage-head{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+  .usage-head{display:flex;align-items:center;gap:14px;margin-bottom:10px;flex-wrap:wrap}
   .usage-head .spacer{flex:1}
-  .usage-head .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
-  .usage-head .seg button{border:0;border-radius:0;padding:4px 10px;font-size:11px}
-  .usage-head .seg button.on{background:var(--accent);color:#fff}
+  .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{border:0;border-radius:0;padding:4px 11px;font-size:11px}
+  .seg button.on{background:var(--primary);color:#fff}
   .usage-sum{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:11px}
   .usage-sum b{color:var(--text);font-size:13px;font-variant-numeric:tabular-nums;margin-left:4px}
-  .chart{display:flex;align-items:flex-end;gap:2px;height:96px;margin-top:12px;
-    border-bottom:1px solid var(--line);padding-bottom:1px}
-  .chart .bar{flex:1 1 0;min-width:2px;background:var(--accent);opacity:.75;border-radius:1px 1px 0 0;
-    transition:opacity .12s}
+  .chart{display:flex;align-items:flex-end;gap:2px;height:110px;border-bottom:1px solid var(--line);padding-bottom:1px}
+  .chart .bar{flex:1 1 0;min-width:2px;background:var(--primary);opacity:.72;border-radius:2px 2px 0 0;transition:opacity .12s}
   .chart .bar:hover{opacity:1}
   .chart .bar.zero{background:var(--line);opacity:1}
-  .chart .bar.has-fail{background:var(--orange)}
-  .chart-empty{height:96px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+  .chart .bar.has-fail{background:var(--warn)}
+  .chart-empty{height:110px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
 
-  .banner{display:none;padding:10px 14px;border-radius:6px;background:#fdf2f2;color:var(--red);
-    border:1px solid #f0c9c9;margin-bottom:16px;font-size:12px}
+  .banner{display:none;margin:14px 24px 0;padding:10px 14px;border-radius:8px;background:var(--danger-weak);
+    color:var(--danger);border:1px solid #f3c6c2;font-size:12px}
   .banner.show{display:block}
-  footer{color:var(--muted);font-size:11px;text-align:center;padding:8px 0 0}
+
+  details.add{border:1px solid var(--line);border-radius:var(--radius);background:var(--card);margin-bottom:16px}
+  details.add summary{padding:13px 18px;font-size:13px;font-weight:600;cursor:pointer;list-style:none}
+  details.add summary::-webkit-details-marker{display:none}
+  details.add summary::before{content:"＋";color:var(--muted);margin-right:8px;font-weight:400}
+  details.add[open] summary::before{content:"－"}
+  details.add .card-body{border-top:1px solid var(--line)}
+  .add-grid{display:grid;grid-template-columns:1fr 220px;gap:14px}
+  @media (max-width:860px){.add-grid{grid-template-columns:1fr}}
+
+  @media (max-width:900px){
+    .shell{flex-direction:column}
+    .sidebar{width:auto;flex:none;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line)}
+    nav{flex-direction:row;overflow:auto;padding:0 10px 10px}
+    nav button{width:auto;white-space:nowrap}
+    .side-foot{display:none}
+    .content{padding:16px}
+    .topbar{flex-wrap:wrap;padding:12px 16px}
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1>Codex 账号池</h1>
-  <span class="spacer"></span>
-  <input id="token" type="password" placeholder="admin token（未配置可留空）" style="width:220px" autocomplete="off">
-  <span class="stamp" id="stamp">—</span>
-  <button id="refresh">刷新</button>
-</header>
-
-<main>
-  <div class="banner" id="banner"></div>
-
-  <section class="card">
-    <h2>概览</h2>
-    <div class="card-body">
-      <div class="stats" id="stats"></div>
-      <div class="state-strip" id="states"></div>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">C</span>
+      <div><b>codex2api</b><small>号池控制台</small></div>
     </div>
-  </section>
+    <nav id="nav">
+      <button data-view="overview" class="on"><span class="ico">◎</span>总览</button>
+      <button data-view="accounts"><span class="ico">▤</span>账号池</button>
+      <button data-view="requests"><span class="ico">≡</span>请求日志</button>
+      <button data-view="models"><span class="ico">◇</span>模型能力</button>
+      <button data-view="usage"><span class="ico">▦</span>用量</button>
+      <button data-view="events"><span class="ico">⇄</span>事件</button>
+    </nav>
+    <div class="side-foot">
+      <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">连接中</span></div>
+      <div id="stamp">—</div>
+    </div>
+  </aside>
 
-  <section class="card">
-    <h2>加号</h2>
-    <div class="card-body">
-      <div class="row">
-        <div class="grow">
-          <textarea id="paste" placeholder='粘贴 auth.json 内容。支持三种形态：
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="page-title">总览</h1>
+        <p class="sub" id="page-sub">实时健康度</p>
+      </div>
+      <span class="spacer"></span>
+      <input id="token" type="password" placeholder="admin token" style="width:200px" autocomplete="off">
+      <button id="probe-all">全部探活</button>
+      <button id="refresh">刷新</button>
+    </header>
+
+    <div class="banner" id="banner"></div>
+
+    <div class="content">
+      <!-- 总览 -->
+      <section class="view on" id="view-overview">
+        <div class="cards" id="stats"></div>
+        <div class="card" style="margin-top:16px">
+          <h2>账号状态分布 <span class="spacer"></span><small id="ov-uptime">—</small></h2>
+          <div class="card-body"><div class="strip" id="states" style="margin:0;border:0;padding:0"></div></div>
+        </div>
+        <div class="card">
+          <h2>配额水位 <span class="spacer"></span><small>取池内最紧张的账号</small></h2>
+          <div class="card-body" id="quota-pool"></div>
+        </div>
+        <div class="card">
+          <h2>最近事件 <span class="spacer"></span><small>最多 12 条</small></h2>
+          <div class="card-body events" id="ov-events"></div>
+        </div>
+      </section>
+
+      <!-- 账号池 -->
+      <section class="view" id="view-accounts">
+        <details class="add">
+          <summary>加号</summary>
+          <div class="card-body">
+            <div class="add-grid">
+              <div>
+                <textarea id="paste" placeholder='粘贴 auth.json 内容。支持三种形态：
 单个对象 {"auth_mode":"chatgpt","tokens":{...}}
 每行一个对象
 一个对象数组 [{...},{...}]'></textarea>
-          <p class="hint">凭据只写服务端 accounts.json（0600）。重复 account_id 会跳过，坏条目不会影响同批其他条目。</p>
-        </div>
-        <div style="flex:0 0 220px">
-          <input id="label" type="text" placeholder="备注（可选，如 team-a）">
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <button class="primary" id="submit">提交</button>
-            <button id="clear">清空</button>
+                <p class="hint">凭据只写服务端 accounts.json（0600）。重复 account_id 会跳过，坏条目不影响同批其他条目。</p>
+              </div>
+              <div>
+                <input id="label" type="text" placeholder="备注（可选，如 team-a）" style="width:100%">
+                <div class="btn-row" style="margin-top:10px">
+                  <button class="primary" id="submit">提交</button>
+                  <button id="clear">清空</button>
+                </div>
+              </div>
+            </div>
+            <div class="feedback" id="feedback"></div>
+          </div>
+        </details>
+        <div class="card">
+          <h2>账号 <span class="spacer"></span><small id="acc-count">—</small></h2>
+          <div class="table-scroll">
+            <table>
+              <thead><tr id="head"></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
           </div>
         </div>
-      </div>
-      <div class="feedback" id="feedback"></div>
-    </div>
-  </section>
+      </section>
 
-  <section class="card">
-    <h2>账号</h2>
-    <div class="table-scroll">
-      <table>
-        <thead><tr id="head"></tr></thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-    <div class="empty" id="empty" style="display:none">池为空。粘贴 auth.json 加号，或把 pool.enabled 设回 false。</div>
-  </section>
-
-  <section class="card">
-    <h2>用量</h2>
-    <div class="card-body">
-      <div class="usage-head">
-        <div class="usage-sum" id="usage-sum"></div>
-        <span class="spacer"></span>
-        <div class="seg" id="usage-seg">
-          <button data-window="1h">1h</button>
-          <button data-window="24h" class="on">24h</button>
-          <button data-window="7d">7d</button>
+      <!-- 请求日志 -->
+      <section class="view" id="view-requests">
+        <div class="card">
+          <h2>请求日志 <span class="spacer"></span><small>内存环形缓冲，最近 500 条，重启即丢</small></h2>
+          <div class="card-body">
+            <div class="toolbar">
+              <select id="req-model"><option value="">全部模型</option></select>
+              <label class="dim" style="display:flex;align-items:center;gap:6px;font-size:12px">
+                <input type="checkbox" id="req-failed"> 只看失败
+              </label>
+              <select id="req-limit">
+                <option value="100">100 条</option>
+                <option value="200" selected>200 条</option>
+                <option value="500">500 条</option>
+              </select>
+              <span class="spacer"></span>
+              <small class="dim" id="req-count">—</small>
+            </div>
+            <div class="table-scroll" style="max-height:620px">
+              <table>
+                <thead><tr>
+                  <th>时间</th><th>请求</th><th>模型</th><th>账号</th><th>状态</th>
+                  <th>耗时</th><th>首字</th><th>Tokens 入/出</th><th>来源</th><th>错误</th>
+                </tr></thead>
+                <tbody id="req-rows"></tbody>
+              </table>
+            </div>
+            <p class="hint">耗时是端到端墙钟时间；首字来自上游首个内容事件。面板自身的轮询不计入。</p>
+          </div>
         </div>
-      </div>
-      <div id="usage-chart"></div>
-      <p class="hint">按小时聚合，最多保留 168 小时。柱高为请求数，橙色表示该小时有失败。</p>
+      </section>
+
+      <!-- 模型能力 -->
+      <section class="view" id="view-models">
+        <div class="card">
+          <h2>模型能力 <span class="spacer"></span><small id="models-src">来自上游 /models</small></h2>
+          <div class="card-body">
+            <div class="table-scroll">
+              <table>
+                <thead><tr>
+                  <th>模型</th><th>标题</th><th>上下文</th><th>推理</th><th>思考档位</th>
+                  <th>工具</th><th>API</th><th>实测请求</th><th>成功率</th><th>p50 / p95</th><th>Tokens</th>
+                </tr></thead>
+                <tbody id="model-rows"></tbody>
+              </table>
+            </div>
+            <p class="hint">能力字段由上游元数据直接透传，缺失显示「—」；实测列来自最近 500 条请求样本，不是长期账本。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 用量 -->
+      <section class="view" id="view-usage">
+        <div class="card">
+          <h2>用量 <span class="spacer"></span><small>按小时聚合，保留 168 小时</small></h2>
+          <div class="card-body">
+            <div class="usage-head">
+              <div class="usage-sum" id="usage-sum"></div>
+              <span class="spacer"></span>
+              <div class="seg" id="usage-seg">
+                <button data-window="1h">1h</button>
+                <button data-window="24h" class="on">24h</button>
+                <button data-window="7d">7d</button>
+              </div>
+            </div>
+            <div id="usage-chart"></div>
+            <p class="hint">柱高为请求数，橙色表示该小时有失败。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 事件 -->
+      <section class="view" id="view-events">
+        <div class="card">
+          <h2>事件 <span class="spacer"></span><small>换号、熔断、探活、配额</small></h2>
+          <div class="card-body events" id="events"></div>
+        </div>
+      </section>
     </div>
-  </section>
-
-  <section class="card">
-    <h2>事件</h2>
-    <div class="card-body events" id="events"></div>
-  </section>
-
-  <footer>每 3 秒轮询。配额来自 GET /backend-api/wham/usage，重置时间由上游给出，不做本地推算。</footer>
-</main>
+  </div>
+</div>
 
 <script>
 "use strict";
 
-const MAX_EVENTS = 60;
+const MAX_EVENTS = 200;
 const stateOrder = ["healthy","half_open","unknown","cooling","quota_exhausted","auth_dead","disabled"];
 const stateLabel = {
   healthy:"可用", half_open:"半开探测", unknown:"未验证",
   cooling:"冷却", quota_exhausted:"配额耗尽", auth_dead:"凭据失效", disabled:"已禁用"
+};
+const viewMeta = {
+  overview:["总览","实时健康度"],
+  accounts:["账号池","凭据、配额与并发"],
+  requests:["请求日志","最近 500 条请求"],
+  models:["模型能力","上游元数据 + 实测表现"],
+  usage:["用量","按小时聚合"],
+  events:["事件","调度与健康变化"]
 };
 
 let windowKinds = [];
 let usageWindow = "24h";
 let tickCount = 0;
 let timer = null;
+let currentView = "overview";
+let accountsCache = [];
+let modelsLoadedAt = 0;
 
 const $ = (id) => document.getElementById(id);
 
@@ -225,7 +388,7 @@ async function api(path, options){
   try { data = text ? JSON.parse(text) : null; } catch(e) { data = {error:text}; }
   if (!resp.ok){
     const message = (data && (data.error || data.message)) || ("HTTP " + resp.status);
-    const err = new Error(message);
+    const err = new Error(typeof message === "string" ? message : JSON.stringify(message));
     err.status = resp.status;
     throw err;
   }
@@ -247,6 +410,12 @@ function fmtNum(n){
   return String(n);
 }
 
+function fmtMs(v){
+  if (!v || v <= 0) return "—";
+  if (v >= 1000) return (v/1000).toFixed(2) + "s";
+  return Math.round(v) + "ms";
+}
+
 function fmtDuration(seconds){
   if (!seconds || seconds <= 0) return "—";
   const d = Math.floor(seconds/86400);
@@ -263,6 +432,13 @@ function fmtTime(unix){
   const d = new Date(unix*1000);
   const p = (n) => String(n).padStart(2,"0");
   return d.getFullYear() + "-" + p(d.getMonth()+1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+
+function fmtClock(ms){
+  if (!ms) return "—";
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2,"0");
+  return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
 }
 
 function el(tag, className, text){
@@ -292,6 +468,27 @@ function collectWindowKinds(accounts){
     .sort((a,b) => a[1] - b[1])
     .map((entry) => ({kind: entry[0], seconds: entry[1]}));
 }
+
+/* ---------- 视图切换 ---------- */
+
+function showView(view){
+  currentView = view;
+  for (const button of $("nav").querySelectorAll("button[data-view]")){
+    button.classList.toggle("on", button.dataset.view === view);
+  }
+  for (const section of document.querySelectorAll(".view")){
+    section.classList.toggle("on", section.id === "view-" + view);
+  }
+  const meta = viewMeta[view] || ["", ""];
+  $("page-title").textContent = meta[0];
+  $("page-sub").textContent = meta[1];
+  if (view === "requests") loadRequests();
+  if (view === "models") loadModels(true);
+  if (view === "usage") loadUsage();
+  if (view === "events") loadEvents();
+}
+
+/* ---------- 账号表 ---------- */
 
 function renderHead(){
   const head = $("head");
@@ -329,11 +526,9 @@ function stateCell(acc, now){
   td.appendChild(wrap);
   if ((acc.state === "cooling" || acc.state === "quota_exhausted") && acc.recover_at){
     const left = acc.recover_at - now;
-    if (left > 0) td.appendChild(el("small", null, fmtDuration(left) + "后恢复"));
+    if (left > 0) td.appendChild(el("small","qreset", fmtDuration(left) + "后恢复"));
   }
-  if (acc.last_error_code){
-    td.appendChild(el("div","qreset", acc.last_error_code));
-  }
+  if (acc.last_error_code) td.appendChild(el("div","qreset", acc.last_error_code));
   return td;
 }
 
@@ -394,7 +589,14 @@ async function runOnce(button, path, options){
 function renderRows(accounts, now){
   const tbody = $("rows");
   tbody.textContent = "";
-  $("empty").style.display = accounts.length ? "none" : "block";
+  if (!accounts.length){
+    const tr = el("tr");
+    const td = el("td","empty-row","池为空。展开「加号」粘贴 auth.json，或把 pool.enabled 设回 false。");
+    td.colSpan = 12;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
   for (const acc of accounts){
     const tr = el("tr");
     tr.appendChild(stateCell(acc, now));
@@ -424,21 +626,25 @@ function renderRows(accounts, now){
   }
 }
 
+/* ---------- 总览 ---------- */
+
 function renderStats(overview){
   const stats = $("stats");
   stats.textContent = "";
   const total = overview.total || 0;
   const healthy = (overview.states && overview.states.healthy) || 0;
   const successRate = overview.requests ? (overview.success_rate * 100).toFixed(1) + "%" : "—";
-  const now = Math.floor(Date.now()/1000);
+  const tokens = overview.tokens || {};
   const items = [
-    ["账号总数", String(total), "启用 " + (overview.enabled || 0)],
-    ["可用", String(healthy), total ? Math.round(healthy/total*100) + "% of pool" : "—"],
-    ["请求", fmtNum(overview.requests), "成功 " + fmtNum(overview.success) + " / 失败 " + fmtNum(overview.failed)],
+    ["可用号 / 总数", healthy + " / " + total,
+      total ? Math.round(healthy/total*100) + "% 可用" : "池为空"],
+    ["请求总数", fmtNum(overview.requests),
+      "成功 " + fmtNum(overview.success) + " · 失败 " + fmtNum(overview.failed)],
     ["成功率", successRate, "按上游尝试计"],
-    ["Token", fmtNum((overview.tokens && overview.tokens.total) || 0), "输入 " + fmtNum((overview.tokens && overview.tokens.input) || 0)],
-    ["最近恢复", overview.earliest_recover ? fmtDuration(overview.earliest_recover - now) + "后" : "—",
-      overview.quota_enabled ? "配额门禁已启用" : "配额门禁已关闭"]
+    ["Token 总量", fmtNum(tokens.total || 0),
+      "输入 " + fmtNum(tokens.input || 0) + " · 输出 " + fmtNum(tokens.output || 0)],
+    ["运行时长", fmtDuration(overview.uptime_seconds), "配额门禁 " + (overview.quota_enabled ? "开" : "关")],
+    ["最紧配额", poolQuota(accountsCache).label, poolQuota(accountsCache).hint]
   ];
   for (const item of items){
     const box = el("div","stat");
@@ -458,20 +664,192 @@ function renderStats(overview){
     chip.appendChild(el("b", null, String(count)));
     strip.appendChild(chip);
   }
+  $("ov-uptime").textContent = "运行 " + fmtDuration(overview.uptime_seconds);
 }
 
-function renderEvents(events){
-  const box = $("events");
+// poolQuota 取池内最紧张的 5h/7d 水位：运维关心的是「最快耗尽的那一格」。
+function poolQuota(accounts){
+  let worst = -1, worstKind = "";
+  for (const acc of accounts){
+    const quota = acc.quota;
+    if (!quota || !Array.isArray(quota.windows)) continue;
+    for (const w of quota.windows){
+      const pct = Number(w.used_percent) || 0;
+      if (pct > worst){ worst = pct; worstKind = windowKey(w); }
+    }
+  }
+  if (worst < 0) return {label:"—", hint:"尚未拉取配额"};
+  return {
+    label: worst.toFixed(0) + "%",
+    hint: worstKind + " 窗口最紧（池内单号最大值）"
+  };
+}
+
+function renderQuotaPool(accounts){
+  const box = $("quota-pool");
   box.textContent = "";
-  if (!events || !events.length){ box.appendChild(el("div", null, "暂无事件")); return; }
-  for (const ev of events.slice(0, MAX_EVENTS)){
+  if (!accounts.length){ box.appendChild(el("div","dim","池为空")); return; }
+  for (const acc of accounts){
+    const quota = acc.quota;
+    if (!quota || !Array.isArray(quota.windows) || !quota.windows.length){
+      continue;
+    }
     const row = el("div");
-    row.appendChild(el("time", null, fmtTime(ev.at)));
-    row.appendChild(el("span","kind", ev.kind + (ev.account_id ? " " + ev.account_id.slice(0,8) : "")));
-    row.appendChild(el("span","detail", ev.detail || ""));
+    row.style.cssText = "display:flex;align-items:center;gap:14px;padding:8px 0;border-bottom:1px dotted var(--line)";
+    const name = el("div","dim", acc.label || acc.email || acc.id);
+    name.style.cssText = "flex:0 0 220px;overflow:hidden;text-overflow:ellipsis";
+    row.appendChild(name);
+    for (const w of quota.windows){
+      const pct = Math.max(0, Math.min(100, Number(w.used_percent) || 0));
+      const cell = el("div");
+      cell.style.cssText = "flex:1 1 140px;min-width:120px";
+      const label = el("div","qreset", windowKey(w) + " · " + pct.toFixed(0) + "%");
+      const bar = el("div","qbar");
+      const fill = el("span", pct >= 90 ? "hot" : (pct >= 70 ? "warn" : ""));
+      fill.style.width = pct + "%";
+      bar.appendChild(fill);
+      cell.appendChild(label);
+      cell.appendChild(bar);
+      row.appendChild(cell);
+    }
     box.appendChild(row);
   }
+  if (!box.childNodes.length) box.appendChild(el("div","dim","尚未拉取到配额快照"));
 }
+
+/* ---------- 请求日志 ---------- */
+
+async function loadRequests(){
+  const params = new URLSearchParams();
+  const model = $("req-model").value;
+  if (model) params.set("model", model);
+  if ($("req-failed").checked) params.set("status", "failed");
+  params.set("limit", $("req-limit").value);
+  try {
+    const data = await api("/admin/api/requests?" + params.toString());
+    renderRequests(data.requests || []);
+  } catch (err){
+    renderRequests([], err.message);
+  }
+}
+
+function renderRequests(list, error){
+  const tbody = $("req-rows");
+  tbody.textContent = "";
+  $("req-count").textContent = error ? ("加载失败：" + error) : (list.length + " 条");
+  if (!list.length){
+    const tr = el("tr");
+    const td = el("td","empty-row", error ? "加载失败" : "当前筛选条件下没有请求");
+    td.colSpan = 10;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+  for (const r of list){
+    const tr = el("tr");
+    tr.appendChild(el("td","mono dim", fmtClock(r.at)));
+    tr.appendChild(el("td","mono", r.method + " " + r.path));
+    tr.appendChild(el("td", null, r.model || "—"));
+    tr.appendChild(el("td","dim", r.account || "—"));
+    const status = el("td");
+    const cls = r.status >= 500 ? "bad" : (r.status >= 400 ? "warn" : "ok");
+    status.appendChild(el("span","pill " + cls, String(r.status)));
+    tr.appendChild(status);
+    tr.appendChild(el("td","num", fmtMs(r.duration_ms)));
+    tr.appendChild(el("td","num", fmtMs(r.ttft_ms)));
+    tr.appendChild(el("td","num", fmtNum(r.tokens_in) + " / " + fmtNum(r.tokens_out)));
+    tr.appendChild(el("td","mono dim", r.client_ip || "—"));
+    const err = el("td","err", r.error_code || "");
+    tr.appendChild(err);
+    if (r.attempts > 1) tr.title = "重试 " + r.attempts + " 次";
+    tbody.appendChild(tr);
+  }
+}
+
+function syncModelFilter(models){
+  const select = $("req-model");
+  const current = select.value;
+  const slugs = new Set();
+  for (const m of models){
+    if (m.api_visible) slugs.add(m.slug);
+  }
+  const existing = new Set([...select.options].slice(1).map((o) => o.value));
+  for (const slug of slugs){
+    if (existing.has(slug)) continue;
+    const option = el("option", null, slug);
+    option.value = slug;
+    select.appendChild(option);
+  }
+  if (current) select.value = current;
+}
+
+/* ---------- 模型能力 ---------- */
+
+async function loadModels(force){
+  if (!force && Date.now() - modelsLoadedAt < 15000) return;
+  modelsLoadedAt = Date.now();
+  try {
+    const data = await api("/admin/api/models");
+    renderModels(data);
+  } catch (err){
+    renderModels(null, err.message);
+  }
+}
+
+function renderModels(data, error){
+  const tbody = $("model-rows");
+  tbody.textContent = "";
+  if (error || !data){
+    const tr = el("tr");
+    const td = el("td","empty-row","加载失败：" + (error || "未知错误"));
+    td.colSpan = 11;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+  const stats = new Map();
+  for (const s of (data.stats || [])) stats.set(s.model, s);
+  const models = data.models || [];
+  if (data.degraded){
+    $("models-src").textContent = "上游目录不可用：" + (data.error || "");
+  } else {
+    $("models-src").textContent = models.length + " 个模型 · 上游元数据";
+  }
+  syncModelFilter(models);
+
+  if (!models.length){
+    const tr = el("tr");
+    const td = el("td","empty-row","上游模型目录暂不可用，仅统计已有请求");
+    td.colSpan = 11;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+  for (const m of models){
+    const stat = stats.get(m.slug) || {};
+    const tr = el("tr");
+    const slug = el("td","mono", m.slug);
+    tr.appendChild(slug);
+    tr.appendChild(el("td", null, m.title || "—"));
+    tr.appendChild(el("td","num", m.max_tokens ? fmtNum(m.max_tokens) : "—"));
+    tr.appendChild(el("td", null, m.reasoning_type || "—"));
+    tr.appendChild(el("td","dim", (m.thinking_efforts || []).join(" / ") || "—"));
+    tr.appendChild(el("td","dim", (m.tools || []).slice(0,3).join(", ") || "—"));
+    const api = el("td");
+    api.appendChild(el("span","pill " + (m.api_visible ? "ok" : "warn"), m.api_visible ? "可用" : "隐藏"));
+    tr.appendChild(api);
+    tr.appendChild(el("td","num", fmtNum(stat.requests || 0)));
+    const rate = stat.requests ? (stat.success_rate * 100).toFixed(0) + "%" : "—";
+    tr.appendChild(el("td","num", rate));
+    tr.appendChild(el("td","num",
+      stat.requests ? fmtMs(stat.p50_ms) + " / " + fmtMs(stat.p95_ms) : "—"));
+    tr.appendChild(el("td","num",
+      stat.requests ? fmtNum(stat.tokens_in) + " / " + fmtNum(stat.tokens_out) : "—"));
+    if (stat.last_error) tr.title = "最近错误：" + stat.last_error;
+    tbody.appendChild(tr);
+  }
+}
+
+/* ---------- 用量与事件 ---------- */
 
 function renderUsage(data){
   const sum = $("usage-sum");
@@ -501,7 +879,7 @@ function renderUsage(data){
   for (const b of buckets){
     const bar = el("div","bar");
     const req = b.requests || 0;
-    const height = req === 0 ? 2 : Math.max(4, Math.round(req / max * 92));
+    const height = req === 0 ? 2 : Math.max(4, Math.round(req / max * 106));
     bar.style.height = height + "px";
     if (!req) bar.classList.add("zero");
     else if (b.failed) bar.classList.add("has-fail");
@@ -520,37 +898,77 @@ async function loadUsage(){
   }
 }
 
+function renderEvents(events, target){
+  const box = $(target);
+  box.textContent = "";
+  if (!events || !events.length){ box.appendChild(el("div","dim","暂无事件")); return; }
+  for (const ev of events){
+    const row = el("div");
+    row.appendChild(el("time", null, fmtTime(ev.at)));
+    row.appendChild(el("span","kind", ev.kind + (ev.account_id ? " " + String(ev.account_id).slice(0,8) : "")));
+    row.appendChild(el("span","detail", ev.detail || ""));
+    box.appendChild(row);
+  }
+}
+
+async function loadEvents(){
+  try {
+    const data = await api("/admin/api/events?limit=" + MAX_EVENTS);
+    renderEvents(data.events || [], "events");
+  } catch (err){
+    renderEvents([], "events");
+  }
+}
+
+/* ---------- 轮询 ---------- */
+
 async function tick(){
   try {
     const results = await Promise.all([
       api("/admin/api/overview"),
       api("/admin/api/accounts"),
-      api("/admin/api/events?limit=" + MAX_EVENTS)
+      api("/admin/api/events?limit=12")
     ]);
     banner("");
     const overview = results[0], accounts = results[1], events = results[2];
     const now = Math.floor(Date.now()/1000);
     const list = accounts.accounts || [];
+    accountsCache = list;
     const kinds = collectWindowKinds(list);
     const changed = JSON.stringify(kinds) !== JSON.stringify(windowKinds);
     windowKinds = kinds;
     if (changed) renderHead();
     renderStats(overview);
     renderRows(list, now);
-    renderEvents(events.events || []);
-    // 用量趋势变化慢，每 5 个轮询周期（15s）刷新一次，省掉无意义的请求。
-    if (tickCount++ % 5 === 0) loadUsage();
+    renderQuotaPool(list);
+    renderEvents(events.events || [], "ov-events");
+    $("acc-count").textContent = list.length + " 个账号";
+    setConn(true);
+    // 按当前视图做增量刷新：不轮询看不见的数据，省带宽也省渲染。
+    if (currentView === "requests" && tickCount % 2 === 0) loadRequests();
+    if (currentView === "models") loadModels(false);
+    if (currentView === "events" && tickCount % 2 === 0) loadEvents();
+    if (currentView === "usage" && tickCount % 5 === 0) loadUsage();
+    tickCount++;
     $("stamp").textContent = new Date().toLocaleTimeString();
   } catch (err){
+    setConn(false);
     if (err.status === 404){
       banner("管理面不可用：账号池未启用（pool.enabled=false），或当前来源不是 loopback 且未配置 admin_token。");
     } else if (err.status === 401){
-      banner("admin token 无效。请在右上角填入 pool.admin_token。");
+      banner("admin token 无效。请在右上角填入 ADMIN_TOKEN。");
     } else {
       banner("刷新失败：" + err.message);
     }
   }
 }
+
+function setConn(ok){
+  $("conn-dot").className = "dot " + (ok ? "ok" : "bad");
+  $("conn-text").textContent = ok ? "已连接" : "连接中断";
+}
+
+/* ---------- 加号 ---------- */
 
 function splitPaste(text){
   const trimmed = text.trim();
@@ -588,8 +1006,6 @@ async function submit(){
     }
     const label = $("label").value.trim();
     if (label){
-      // 批量接口按条目承载 label；这里对成功条目补一次 PATCH，
-      // 让「一个备注 + 一批凭据」仍然是一次点击完成。
       const ids = (result.results || []).filter((r) => r.status === "added" && r.id).map((r) => r.id);
       await Promise.all(ids.map((id) => api("/admin/api/accounts/" + encodeURIComponent(id), {
         method:"PATCH", body: JSON.stringify({label: label})
@@ -604,9 +1020,34 @@ async function submit(){
   }
 }
 
+/* ---------- 事件绑定 ---------- */
+
+$("nav").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-view]");
+  if (!button) return;
+  showView(button.dataset.view);
+});
+
 $("submit").onclick = submit;
 $("clear").onclick = () => { $("paste").value = ""; $("feedback").textContent = ""; };
-$("refresh").onclick = () => { tick(); loadUsage(); };
+$("refresh").onclick = () => { tick(); if (currentView === "usage") loadUsage(); };
+$("probe-all").onclick = async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await api("/admin/api/accounts/probe-all", { method:"POST" });
+    banner("");
+    $("page-sub").textContent = "已探活 " + (result.probed || 0) + " 个账号";
+    await tick();
+  } catch (err){
+    banner("探活失败：" + err.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+$("req-model").addEventListener("change", loadRequests);
+$("req-failed").addEventListener("change", loadRequests);
+$("req-limit").addEventListener("change", loadRequests);
 $("usage-seg").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-window]");
   if (!button) return;
@@ -626,9 +1067,9 @@ try {
   if (saved) $("token").value = saved;
 } catch(e) {}
 
-// 面板本身也要鉴权，而浏览器直接访问链接时没法带 Authorization 头，
-// 所以允许 /admin?token=xxx 一次性注入。取出后立刻从地址栏抹掉，
-// 避免书签、屏幕共享和 Referer 把它带出去（nginx 侧该路径也已关日志）。
+// 面板本身也要鉴权，浏览器导航带不了 Authorization 头，所以允许
+// /admin?token=xxx 一次性注入。取出后立刻从地址栏抹掉，避免书签、
+// 屏幕共享和 Referer 把它带出去（nginx 侧该路径也已关日志）。
 try {
   const url = new URL(location.href);
   const fromQuery = (url.searchParams.get("token") || "").trim();

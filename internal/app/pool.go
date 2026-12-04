@@ -899,6 +899,7 @@ func (p *accountPool) runWithRetry(ctx context.Context, fn func(context.Context)
 			Latency:   time.Since(state.started),
 			TTFT:      ttft,
 		}, time.Now())
+		traceFrom(ctx).noteAttempt(accountTag(l.account), tokens, ttft, runErr)
 
 		if runErr == nil {
 			return nil
