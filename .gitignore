@@ -234,3 +234,6 @@ image-*.tar.gz
 
 # WorkBuddy project memory (local only)
 .workbuddy/
+
+# Deployed secrets (copy from .env.example)
+deploy/*/.env

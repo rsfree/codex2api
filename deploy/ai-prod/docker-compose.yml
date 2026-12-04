@@ -1,0 +1,25 @@
+# codex2api —— 号池模式。状态（accounts.json / usage.json）落在 ./data，
+# 容器内即 /data，重启不丢号，也不必把 ~/.codex 挂进来。
+services:
+  codex2api:
+    image: codex2api:${TAG}
+    container_name: codex2api
+    restart: unless-stopped
+    # 只监听回环：对外的 443 由宿主 nginx 终结 TLS 并反代。
+    ports:
+      - "127.0.0.1:${HOST_PORT}:18080"
+    environment:
+      OPENAI_VIA_CODEX_API_KEY: ${API_KEY}
+      OPENAI_VIA_CODEX_POOL_ENABLED: "true"
+      OPENAI_VIA_CODEX_POOL_ADMIN_TOKEN: ${ADMIN_TOKEN}
+      # 快照 60s 内有效；120s 周期兜底刷新，5h/7d 窗口耗尽前就能摘号。
+      OPENAI_VIA_CODEX_POOL_QUOTA_TTL: "60"
+      OPENAI_VIA_CODEX_POOL_QUOTA_INTERVAL: "120"
+      OPENAI_VIA_CODEX_STATE_DIR: /data
+    volumes:
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

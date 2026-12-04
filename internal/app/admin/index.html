@@ -626,6 +626,20 @@ try {
   if (saved) $("token").value = saved;
 } catch(e) {}
 
+// 面板本身也要鉴权，而浏览器直接访问链接时没法带 Authorization 头，
+// 所以允许 /admin?token=xxx 一次性注入。取出后立刻从地址栏抹掉，
+// 避免书签、屏幕共享和 Referer 把它带出去（nginx 侧该路径也已关日志）。
+try {
+  const url = new URL(location.href);
+  const fromQuery = (url.searchParams.get("token") || "").trim();
+  if (fromQuery){
+    $("token").value = fromQuery;
+    try { localStorage.setItem("codex_pool_token", fromQuery); } catch(e) {}
+    url.searchParams.delete("token");
+    history.replaceState(null, "", url.pathname + (url.searchParams.toString() ? "?" + url.searchParams : ""));
+  }
+} catch(e) {}
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden){ clearInterval(timer); timer = null; }
   else if (!timer){ tick(); timer = setInterval(tick, 3000); }

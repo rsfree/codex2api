@@ -83,6 +83,34 @@ func TestAdminRequiresTokenWhenConfigured(t *testing.T) {
 	}
 }
 
+// 浏览器没法在导航时带 Authorization 头，所以面板页必须接受 ?token= 引导，
+// 否则「配了 admin_token」等于把面板关掉。API 仍以请求头为准。
+func TestAdminPanelAcceptsQueryToken(t *testing.T) {
+	s, _ := newAdminTestServer(t, "s3cret")
+
+	if code := adminRequest(t, s, http.MethodGet, "/admin", "", "").Code; code != http.StatusNotFound {
+		t.Fatalf("panel without token = %d, want 404", code)
+	}
+	if code := adminRequest(t, s, http.MethodGet, "/admin?token=wrong", "", "").Code; code != http.StatusNotFound {
+		t.Fatalf("panel with wrong query token = %d, want 404", code)
+	}
+	recorder := adminRequest(t, s, http.MethodGet, "/admin?token=s3cret", "", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("panel with query token = %d, want 200", recorder.Code)
+	}
+	if !strings.Contains(recorder.Body.String(), "<html") {
+		t.Fatal("panel body does not look like HTML")
+	}
+	// 令牌不能出现在页面里：前端从 URL 取，服务端不回显。
+	if strings.Contains(recorder.Body.String(), "s3cret") {
+		t.Fatal("panel HTML leaks the admin token")
+	}
+	// 同一条 query 令牌对 API 同样有效，便于 curl 排查。
+	if code := adminRequest(t, s, http.MethodGet, "/admin/api/accounts?token=s3cret", "", "").Code; code != http.StatusOK {
+		t.Fatalf("api with query token = %d, want 200", code)
+	}
+}
+
 // 任何管理端点都不得回显完整 token。
 func TestAdminAccountsMaskTokens(t *testing.T) {
 	const full = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImFiY2RlZmdoaWprbG1ub3AifQ.verylongpayload.signature"

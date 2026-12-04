@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -143,7 +144,17 @@ func (s *server) adminAccountRoute(w http.ResponseWriter, r *http.Request, route
 func (s *server) adminAuthorized(r *http.Request) bool {
 	token := s.cfg.Pool.AdminToken
 	if token != "" {
-		return validBearer(r.Header.Get("Authorization"), token)
+		if validBearer(r.Header.Get("Authorization"), token) {
+			return true
+		}
+		// 浏览器是无法在地址栏导航时带 Authorization 头的。若只认头，
+		// 面板页面本身就打不开，配了 admin_token 反而等于关掉面板。
+		// 因此页面允许 ?token= 引导一次，前端取到后立即从地址栏清除；
+		// 该路径在反代侧已关闭访问日志，避免令牌落进 access.log。
+		if query := r.URL.Query().Get("token"); query != "" {
+			return subtle.ConstantTimeCompare([]byte(query), []byte(token)) == 1
+		}
+		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
