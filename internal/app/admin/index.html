@@ -289,7 +289,7 @@
               <table>
                 <thead><tr>
                   <th>时间</th><th>请求</th><th>模型</th><th>账号</th><th>状态</th>
-                  <th>耗时</th><th>首字</th><th>Tokens 入/出</th><th>来源</th><th>错误</th>
+                  <th>耗时</th><th>首字</th><th title="输入 / 缓存命中 / 输出">Tokens 入/缓存/出</th><th>来源</th><th>错误</th>
                 </tr></thead>
                 <tbody id="req-rows"></tbody>
               </table>
@@ -308,7 +308,7 @@
               <table>
                 <thead><tr>
                   <th>模型</th><th>标题</th><th>上下文</th><th>推理</th><th>思考档位</th>
-                  <th>工具</th><th>API</th><th>实测请求</th><th>成功率</th><th>p50 / p95</th><th>Tokens</th>
+                  <th>工具</th><th>API</th><th>实测请求</th><th>成功率</th><th>p50 / p95</th><th title="输入 / 缓存命中 / 输出">Tokens 入/缓存/出</th>
                 </tr></thead>
                 <tbody id="model-rows"></tbody>
               </table>
@@ -351,7 +351,7 @@
               <table>
                 <thead><tr>
                   <th>日期</th><th>请求</th><th>失败</th><th>成功率</th>
-                  <th>p50 / p95</th><th>Tokens 入/出</th>
+                  <th>p50 / p95</th><th title="输入 / 缓存命中 / 输出">Tokens 入/缓存/出</th>
                 </tr></thead>
                 <tbody id="hist-rows"></tbody>
               </table>
@@ -441,6 +441,12 @@ function fmtNum(n){
   if (n >= 1e6) return (n/1e6).toFixed(2) + "M";
   if (n >= 1e4) return (n/1e3).toFixed(1) + "K";
   return String(n);
+}
+
+// 输入 / 缓存命中 / 输出 三段一起给：缓存部分按折扣计价，只看输入会高估成本。
+function fmtTokens(t){
+  if (!t) return "0 / 0 / 0";
+  return fmtNum(t.input || 0) + " / " + fmtNum(t.cached || 0) + " / " + fmtNum(t.output || 0);
 }
 
 function fmtMs(v){
@@ -687,7 +693,7 @@ function renderStats(overview){
       "成功 " + fmtNum(overview.success) + " · 失败 " + fmtNum(overview.failed)],
     ["成功率", successRate, "按上游尝试计"],
     ["Token 总量", fmtNum(tokens.total || 0),
-      "输入 " + fmtNum(tokens.input || 0) + " · 输出 " + fmtNum(tokens.output || 0)],
+      "输入 " + fmtNum(tokens.input || 0) + " · 缓存 " + fmtNum(tokens.cached || 0) + " · 输出 " + fmtNum(tokens.output || 0)],
     ["运行时长", fmtDuration(overview.uptime_seconds), "配额门禁 " + (overview.quota_enabled ? "开" : "关")],
     ["最紧配额", poolQuota(accountsCache).label, poolQuota(accountsCache).hint]
   ];
@@ -849,7 +855,7 @@ function renderRequests(list, error, meta){
     tr.appendChild(status);
     tr.appendChild(el("td","num", fmtMs(r.duration_ms)));
     tr.appendChild(el("td","num", fmtMs(r.ttft_ms)));
-    tr.appendChild(el("td","num", fmtNum(r.tokens_in) + " / " + fmtNum(r.tokens_out)));
+    tr.appendChild(el("td","num", fmtTokens({input: r.tokens_in, cached: r.tokens_cached, output: r.tokens_out})));
     tr.appendChild(el("td","mono dim", r.client_ip || "—"));
     tr.appendChild(el("td","err", r.error_code || ""));
     if (r.attempts > 1) tr.title = "重试 " + r.attempts + " 次";
@@ -959,7 +965,7 @@ function renderModels(data, error){
     tr.appendChild(el("td","num",
       stat.requests ? fmtMs(stat.p50_ms) + " / " + fmtMs(stat.p95_ms) : "—"));
     tr.appendChild(el("td","num",
-      stat.requests ? fmtNum(stat.tokens_in) + " / " + fmtNum(stat.tokens_out) : "—"));
+      stat.requests ? fmtTokens({input: stat.tokens_in, cached: stat.tokens_cached, output: stat.tokens_out}) : "—"));
     if (stat.last_error) tr.title = "最近错误：" + stat.last_error;
     tbody.appendChild(tr);
   }
@@ -1053,7 +1059,7 @@ function renderHistory(data){
   summaryRow.appendChild(el("td","num", fmtNum(totals.failed || 0)));
   summaryRow.appendChild(el("td","num", totals.requests ? ((totals.success_rate || 0) * 100).toFixed(1) + "%" : "—"));
   summaryRow.appendChild(el("td","num", totals.requests ? fmtMs(totals.p50_ms) + " / " + fmtMs(totals.p95_ms) : "—"));
-  summaryRow.appendChild(el("td","num", fmtNum((totals.tokens && totals.tokens.input) || 0) + " / " + fmtNum((totals.tokens && totals.tokens.output) || 0)));
+  summaryRow.appendChild(el("td","num", fmtTokens(totals.tokens)));
   rows.appendChild(summaryRow);
 
   if (!days.length){
@@ -1073,7 +1079,7 @@ function renderHistory(data){
     tr.appendChild(el("td","num", d.failed ? String(d.failed) : "0"));
     tr.appendChild(el("td","num", d.requests ? ((d.success / d.requests) * 100).toFixed(1) + "%" : "—"));
     tr.appendChild(el("td","num", d.requests ? fmtMs(d.p50_ms) + " / " + fmtMs(d.p95_ms) : "—"));
-    tr.appendChild(el("td","num", fmtNum((d.tokens && d.tokens.input) || 0) + " / " + fmtNum((d.tokens && d.tokens.output) || 0)));
+    tr.appendChild(el("td","num", fmtTokens(d.tokens)));
     rows.appendChild(tr);
   }
 }

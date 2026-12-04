@@ -260,15 +260,18 @@ func (b *backend) reloadCredentials(ctx context.Context) (credentials, error) {
 	return b.creds.reloadFor(ctx)
 }
 
-// runWithAccount 是池模式的唯一入口：池关闭时直通，零行为变化。
+// runWithAccount 是池模式的唯一入口：池关闭时直通，但不跳过统计。
 func (b *backend) runWithAccount(ctx context.Context, fn func(context.Context) error) error {
 	if b.pool != nil {
 		return b.pool.runWithRetry(ctx, fn)
 	}
-	err := fn(ctx)
-	// 单账号模式也要写一次尝试记录。否则请求日志只有状态码、没有错误码，
-	// 面板上「失败」无法归因，排障只能去翻会被轮转掉的容器日志。
-	traceFrom(ctx).noteAttempt("", usageTokens{}, 0, err)
+	// 单账号模式同样需要 attemptState：token 用量与 TTFT 都挂在它上面，
+	// 缺了它统计恒为 0。同时补一次尝试记录，否则请求日志只有状态码、
+	// 没有错误码，排障只能去翻会被轮转掉的容器日志。
+	state := &attemptState{started: time.Now()}
+	err := fn(withAttemptState(ctx, state))
+	tokens, ttft := state.snapshotTokens()
+	traceFrom(ctx).noteAttempt("", tokens, ttft, err)
 	return err
 }
 
@@ -431,11 +434,18 @@ func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any,
 			return nil
 		}
 		err := b.streamOnce(ctx, payload, func(event map[string]any) error {
+			typ := stringValue(event["type"])
+			// usage 必须在这里采集，不能只放在未提交分支：流式响应一旦吐出
+			// 第一个内容事件就会 commit，之后的所有事件都走 committed 直通
+			// 路径。此前终态事件的 usage 只在未提交时采集，于是所有流式请求
+			// 的 token 统计恒为 0（非流式因全程 held 才幸免）。
+			if typ == "response.completed" || typ == "response.incomplete" {
+				state.recordTokens(event)
+			}
 			if committed {
 				state.markOutput()
 				return fn(event)
 			}
-			typ := stringValue(event["type"])
 			switch {
 			case typ == "error":
 				// A response.failed that follows has the authoritative code.
@@ -449,8 +459,7 @@ func (b *backend) streamWithRetries(ctx context.Context, payload map[string]any,
 					return errRetryStream
 				}
 			case typ == "response.completed" || typ == "response.incomplete":
-				// 终态事件携带权威 usage，是 token 统计的唯一可靠来源。
-				state.recordTokens(event)
+				// usage 已在入口采集，这里只需继续走提交流程。
 			case holdOutput || isLifecycleEvent(typ):
 				held = append(held, event)
 				return nil

@@ -458,7 +458,13 @@ func responseToChat(response map[string]any, fallback string, legacy bool, n int
 	if created == 0 {
 		created = int(time.Now().Unix())
 	}
-	return map[string]any{"id": id, "object": "chat.completion", "created": created, "model": stringValue(valueOr(response["model"], fallback)), "choices": choices, "usage": map[string]any{"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total}}
+	// 缓存命中量要单独给出：它属于输入的一部分但按折扣计价，
+	// 只报 prompt_tokens 会让客户端算不出真实花费。
+	chatUsage := map[string]any{"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total}
+	if cached := intValue(mapAny(usage["input_tokens_details"])["cached_tokens"]); cached > 0 {
+		chatUsage["prompt_tokens_details"] = map[string]any{"cached_tokens": cached}
+	}
+	return map[string]any{"id": id, "object": "chat.completion", "created": created, "model": stringValue(valueOr(response["model"], fallback)), "choices": choices, "usage": chatUsage}
 }
 
 func responseContext(response map[string]any) []any {

@@ -217,7 +217,12 @@ func (d *dayAggregate) observe(entry requestLogEntry) {
 	if failed && code == "" {
 		code = "http_" + strconv.Itoa(entry.Status)
 	}
-	tokens := usageTokens{Input: entry.TokensIn, Output: entry.TokensOut, Total: entry.TokensIn + entry.TokensOut}
+	tokens := usageTokens{
+		Input:  entry.TokensIn,
+		Output: entry.TokensOut,
+		Cached: entry.TokensCached,
+		Total:  entry.TokensIn + entry.TokensOut,
+	}
 
 	d.Requests++
 	if failed {
@@ -861,8 +866,9 @@ type aggregateModelRow struct {
 	P50Ms       float64 `json:"p50_ms"`
 	P95Ms       float64 `json:"p95_ms"`
 	AvgTTFTMs   float64 `json:"avg_ttft_ms"`
-	TokensIn    int64   `json:"tokens_in"`
-	TokensOut   int64   `json:"tokens_out"`
+	TokensIn     int64   `json:"tokens_in"`
+	TokensOut    int64   `json:"tokens_out"`
+	TokensCached int64   `json:"tokens_cached"`
 	LastError   string  `json:"last_error,omitempty"`
 	LastAt      int64   `json:"last_at"`
 }
@@ -981,8 +987,9 @@ func (a *requestArchive) summarize(now time.Time, days int) aggregateSummary {
 			P50Ms:     model.Latency.quantile(0.50),
 			P95Ms:     model.Latency.quantile(0.95),
 			AvgTTFTMs: model.TTFT.average(),
-			TokensIn:  model.Tokens.Input,
-			TokensOut: model.Tokens.Output,
+			TokensIn:     model.Tokens.Input,
+			TokensOut:    model.Tokens.Output,
+			TokensCached: model.Tokens.Cached,
 			LastError: model.LastError,
 			LastAt:    model.LastAt,
 		}

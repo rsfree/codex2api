@@ -31,6 +31,9 @@ type requestLogEntry struct {
 	TTFTMs     float64 `json:"ttft_ms,omitempty"`
 	TokensIn   int64   `json:"tokens_in"`
 	TokensOut  int64   `json:"tokens_out"`
+	// TokensCached 是输入里命中缓存的部分。它与输入不是并列关系：
+	// 云端按 cached 折扣计价，缺了它就算不出真实成本。
+	TokensCached int64 `json:"tokens_cached,omitempty"`
 	Stream     bool    `json:"stream"`
 	Attempts   int     `json:"attempts"`
 	ErrorCode  string  `json:"error_code,omitempty"`
@@ -116,9 +119,10 @@ type modelStat struct {
 	P50Ms       float64 `json:"p50_ms"`
 	P95Ms       float64 `json:"p95_ms"`
 	AvgTTFTMs   float64 `json:"avg_ttft_ms"`
-	TokensIn    int64   `json:"tokens_in"`
-	TokensOut   int64   `json:"tokens_out"`
-	LastError   string  `json:"last_error,omitempty"`
+	TokensIn     int64   `json:"tokens_in"`
+	TokensOut    int64   `json:"tokens_out"`
+	TokensCached int64   `json:"tokens_cached"`
+	LastError    string  `json:"last_error,omitempty"`
 	LastAt      int64   `json:"last_at"`
 }
 
@@ -161,6 +165,7 @@ func (r *requestLogRing) modelStats() []modelStat {
 			}
 			stat.TokensIn += e.TokensIn
 			stat.TokensOut += e.TokensOut
+			stat.TokensCached += e.TokensCached
 		}
 		if stat.Requests > 0 {
 			stat.SuccessRate = float64(stat.Requests-stat.Failed) / float64(stat.Requests)
@@ -207,8 +212,9 @@ type requestTrace struct {
 	stream    bool
 	account   string
 	attempts  int
-	tokensIn  int64
-	tokensOut int64
+	tokensIn     int64
+	tokensOut    int64
+	tokensCached int64
 	ttft      time.Duration
 	errorCode string
 }
@@ -218,8 +224,9 @@ type requestTraceSnapshot struct {
 	Stream    bool
 	Account   string
 	Attempts  int
-	TokensIn  int64
-	TokensOut int64
+	TokensIn     int64
+	TokensOut    int64
+	TokensCached int64
 	TTFT      time.Duration
 	ErrorCode string
 }
@@ -257,6 +264,7 @@ func (t *requestTrace) noteAttempt(account string, tokens usageTokens, ttft time
 	if tokens.Total > 0 || tokens.Input > 0 || tokens.Output > 0 {
 		t.tokensIn = tokens.Input
 		t.tokensOut = tokens.Output
+		t.tokensCached = tokens.Cached
 	}
 	// 首字只对成功请求有意义：失败时上游可能只发了一个 error 事件，
 	// 把它当 TTFT 会让人误以为模型已经开始吐字。
@@ -285,7 +293,8 @@ func (t *requestTrace) snapshot() requestTraceSnapshot {
 		Account:   t.account,
 		Attempts:  t.attempts,
 		TokensIn:  t.tokensIn,
-		TokensOut: t.tokensOut,
+		TokensOut:    t.tokensOut,
+		TokensCached: t.tokensCached,
 		TTFT:      t.ttft,
 		ErrorCode: t.errorCode,
 	}
