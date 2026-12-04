@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -367,5 +368,28 @@ func TestRequestArchiveTailDetailReadsOnlyTail(t *testing.T) {
 	}
 	if tail[0].DurationMs != float64(total-50) || tail[49].DurationMs != float64(total-1) {
 		t.Fatalf("tail range = %v..%v", tail[0].DurationMs, tail[49].DurationMs)
+	}
+}
+
+// 根路径、favicon、健康检查不是模型调用，进了聚合会永久污染分位数。
+func TestArchiveSkipsNonAPIPaths(t *testing.T) {
+	s, _ := newAdminTestServer(t, "s3cret")
+	s.requests = newRequestLogRing(16)
+	archive, _ := newTestArchive(t)
+	s.archive = archive
+
+	for _, path := range []string{"/", "/favicon.ico", "/healthz"} {
+		recorder := httptest.NewRecorder()
+		s.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+	}
+
+	if got := len(s.requests.entries()); got != 0 {
+		t.Fatalf("ring kept %d entries, want 0", got)
+	}
+	if got := archive.summarize(time.Now(), 0).Totals.Requests; got != 0 {
+		t.Fatalf("archive summed %d requests, want 0", got)
+	}
+	if days := archive.detailDays(); len(days) != 0 {
+		t.Fatalf("detail files created for non-API paths: %v", days)
 	}
 }

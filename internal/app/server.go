@@ -162,8 +162,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" || s.cfg.Verbose {
 			log.Printf("request.end method=%s path=%s status=%d bytes=%d duration_ms=%.1f", r.Method, path, capture.statusCode(), capture.bytes, float64(time.Since(started).Microseconds())/1000)
 		}
-		// 面板自身的轮询不进日志：否则每 5 秒的管理请求会把真实流量淹掉。
-		if r.URL.Path != "/healthz" && !strings.HasPrefix(r.URL.Path, "/admin") {
+		// 只归档 API 流量。面板轮询、健康检查、根路径与 favicon 的探测
+		// 不是模型调用：放进明细是噪音，进聚合会永久污染 p50 与成功率
+		// （实测里 6 条 0.1ms 的 favicon 把中位数从 6s 拉到 50ms）。
+		if isArchivePath(r.URL.Path) {
 			state := trace.snapshot()
 			entry := s.requests.add(requestLogEntry{
 				At:         started.UnixMilli(),
@@ -186,6 +188,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	s.serveHTTP(capture, r)
+}
+
+// isArchivePath 决定哪些请求进入请求日志与永久聚合。
+// 口径与「模型调用」一致：只有 /v1 下的 API 路径。
+func isArchivePath(path string) bool {
+	return path == "/v1" || strings.HasPrefix(path, "/v1/")
 }
 
 type responseCapture struct {
