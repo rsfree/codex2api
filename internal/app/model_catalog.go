@@ -22,6 +22,9 @@ type modelInfo struct {
 	Tools           []string `json:"tools,omitempty"`
 	WorkMode        bool     `json:"work_mode,omitempty"`
 	APIVisible      bool     `json:"api_visible"`
+	// Match 记录能力是怎么对上的：exact 同名、family 同家族（-wm 变体）。
+	// 面板据此提示「这是家族值，不是逐模型精确值」。
+	Match string `json:"match,omitempty"`
 }
 
 const modelCatalogTTL = 60 * time.Second
@@ -123,12 +126,12 @@ func (b *backend) capabilityURL() string {
 	return base + "/models?client_version=" + url.QueryEscape(b.cfg.ClientVersion)
 }
 
-func (b *backend) fetchModelCapabilities(ctx context.Context) map[string]modelInfo {
+func (b *backend) fetchModelCapabilities(ctx context.Context) []modelInfo {
 	endpoint := b.capabilityURL()
 	if endpoint == "" {
 		return nil
 	}
-	out := map[string]modelInfo{}
+	var out []modelInfo
 	_ = b.runWithAccount(ctx, func(ctx context.Context) error {
 		resp, err := b.doAuthenticatedWith(ctx, b.client, func(cred credentials) (*http.Request, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -149,9 +152,7 @@ func (b *backend) fetchModelCapabilities(ctx context.Context) map[string]modelIn
 		if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
 			return err
 		}
-		for _, info := range parseModelCatalog(doc["models"]) {
-			out[normalizeModelSlug(info.Slug)] = info
-		}
+		out = parseModelCatalog(doc["models"])
 		return nil
 	})
 	return out
@@ -159,11 +160,30 @@ func (b *backend) fetchModelCapabilities(ctx context.Context) map[string]modelIn
 
 // mergeModelCapabilities 用能力表补齐 API 清单。两个端点的命名不一致
 // （连字符 vs 点号、-wm 后缀），所以按归一化键匹配，匹配不上只留清单本身。
-func mergeModelCapabilities(listed []modelInfo, capabilities map[string]modelInfo) []modelInfo {
+func mergeModelCapabilities(listed []modelInfo, capabilities []modelInfo) []modelInfo {
+	exact := make(map[string]modelInfo, len(capabilities))
+	family := make(map[string]modelInfo, len(capabilities))
+	for _, info := range capabilities {
+		exact[strings.ToLower(info.Slug)] = info
+		key := normalizeModelSlug(info.Slug)
+		// 同名与归一化同键时优先保留非 -wm 的那条：它更贴近 API 模型本身。
+		if existing, ok := family[key]; !ok || (strings.HasSuffix(existing.Slug, "-wm") && !strings.HasSuffix(info.Slug, "-wm")) {
+			family[key] = info
+		}
+	}
 	out := make([]modelInfo, 0, len(listed))
 	for _, item := range listed {
 		merged := item
-		if extra, ok := capabilities[normalizeModelSlug(item.Slug)]; ok {
+		extra, match := exact[strings.ToLower(item.Slug)]
+		if match {
+			merged.Match = "exact"
+		} else {
+			extra, match = family[normalizeModelSlug(item.Slug)]
+			if match {
+				merged.Match = "family"
+			}
+		}
+		if match {
 			merged.Title = extra.Title
 			merged.Description = extra.Description
 			merged.MaxTokens = extra.MaxTokens

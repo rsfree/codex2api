@@ -308,7 +308,7 @@
                 <tbody id="model-rows"></tbody>
               </table>
             </div>
-            <p class="hint">能力字段由上游元数据直接透传，缺失显示「—」；实测列来自最近 500 条请求样本，不是长期账本。</p>
+            <p class="hint">能力字段由上游元数据透传，缺失显示「—」；带 ≈ 表示该模型没有同名元数据，取的是同家族（-wm 变体）的值。实测列来自最近 500 条请求样本，不是长期账本。</p>
           </div>
         </div>
       </section>
@@ -830,7 +830,18 @@ function renderModels(data, error){
     const slug = el("td","mono", m.slug);
     tr.appendChild(slug);
     tr.appendChild(el("td", null, m.title || "—"));
-    tr.appendChild(el("td","num", m.max_tokens ? fmtNum(m.max_tokens) : "—"));
+    const context = el("td","num");
+    if (m.max_tokens){
+      context.appendChild(document.createTextNode(fmtNum(m.max_tokens)));
+      if (m.match === "family"){
+        const mark = el("span","dim"," ≈");
+        mark.title = "没有同名模型，能力取自同家族（-wm 工作模式变体），不是逐模型精确值";
+        context.appendChild(mark);
+      }
+    } else {
+      context.textContent = "—";
+    }
+    tr.appendChild(context);
     tr.appendChild(el("td", null, m.reasoning_type || "—"));
     tr.appendChild(el("td","dim", (m.thinking_efforts || []).join(" / ") || "—"));
     tr.appendChild(el("td","dim", (m.tools || []).slice(0,3).join(", ") || "—"));

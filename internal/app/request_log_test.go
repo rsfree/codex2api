@@ -205,45 +205,36 @@ func TestClientIPPrecedence(t *testing.T) {
 	}
 }
 
-// 两个上游端点的模型命名不一致，合并必须能对上号。
+// 两个上游端点的模型命名不一致：同名走 exact，家族变体走 family，
+// 都要标出来源，不能把家族值当精确值。
 func TestMergeModelCapabilities(t *testing.T) {
 	listed := []modelInfo{
 		{Slug: "gpt-6.2-sol", APIVisible: true},
 		{Slug: "gpt-5.6-luna", APIVisible: true},
 		{Slug: "unknown-model", APIVisible: true},
 	}
-	capabilities := map[string]modelInfo{
-		normalizeModelSlug("gpt-6.2-sol-wm"): {
-			Slug: "gpt-6.2-sol-wm", Title: "GPT 6.2 Sol", MaxTokens: 262144,
-			ReasoningType: "reasoning", ThinkingEfforts: []string{"Standard"}, WorkMode: true,
-		},
-		normalizeModelSlug("gpt-5.6-luna-wm"): {
-			Slug: "gpt-5.6-luna-wm", MaxTokens: 262144,
-		},
+	capabilities := []modelInfo{
+		{Slug: "gpt-6.2-sol", Title: "Exact Sol", MaxTokens: 52815},
+		{Slug: "gpt-6.2-sol-wm", Title: "WM Sol", MaxTokens: 262144, WorkMode: true},
+		{Slug: "gpt-5.6-luna-wm", MaxTokens: 262144, ReasoningType: "reasoning"},
 	}
 	merged := mergeModelCapabilities(listed, capabilities)
-	if len(merged) != 3 {
-		t.Fatalf("len = %d, want 3", len(merged))
-	}
 	bySlug := map[string]modelInfo{}
 	for _, m := range merged {
 		bySlug[m.Slug] = m
 	}
-	sol := bySlug["gpt-6.2-sol"]
-	if sol.MaxTokens != 262144 || sol.Title != "GPT 6.2 Sol" || !sol.WorkMode {
-		t.Fatalf("sol = %+v, want capabilities merged", sol)
+	if got := bySlug["gpt-6.2-sol"]; got.Match != "exact" || got.MaxTokens != 52815 {
+		t.Fatalf("exact match = %+v, want 52815 from the same slug", got)
 	}
-	if !sol.APIVisible {
+	if got := bySlug["gpt-5.6-luna"]; got.Match != "family" || got.MaxTokens != 262144 {
+		t.Fatalf("family match = %+v, want 262144 from the -wm variant", got)
+	}
+	if got := bySlug["unknown-model"]; got.Match != "" || got.MaxTokens != 0 {
+		t.Fatalf("unmatched = %+v, want no invented capabilities", got)
+	}
+	if !bySlug["gpt-6.2-sol"].APIVisible {
 		t.Fatal("api_visible must survive the merge")
 	}
-	if bySlug["gpt-5.6-luna"].MaxTokens != 262144 {
-		t.Fatalf("luna = %+v", bySlug["gpt-5.6-luna"])
-	}
-	// 匹配不上就只保留清单，不能凭空造能力。
-	if unknown := bySlug["unknown-model"]; unknown.MaxTokens != 0 || unknown.Title != "" {
-		t.Fatalf("unknown = %+v, want no invented capabilities", unknown)
-	}
-	// 输出按 slug 排序，前端表格才稳定。
 	if merged[0].Slug != "gpt-5.6-luna" {
 		t.Fatalf("first = %q, want sorted output", merged[0].Slug)
 	}
