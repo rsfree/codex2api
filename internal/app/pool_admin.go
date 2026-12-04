@@ -19,14 +19,21 @@ const adminBodyLimit = 1 << 20
 
 // serveAdmin 是管理面的唯一入口。
 //
-// 未配置 admin_token 时只接受 loopback 来源，其他来源返回 404 而不是 403：
-// 403 会告诉扫描器「这里有个受保护的接口」，404 不会暴露管理面的存在。
+// 未配置 admin_token 时只接受 loopback 来源；其他来源返回 404 而不是 403，
+// 因为 403 会告诉扫描器「这里有个受保护的接口」。例外是浏览器导航
+// （Accept 含 text/html）访问面板页：给一个带令牌输入框的 401 提示页。
+// 这不额外暴露信息，却能让真人知道该带什么，而不是卡在裸 404 上。
 func (s *server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	if s.pool == nil {
 		http.NotFound(w, r)
 		return
 	}
+	path := strings.TrimPrefix(r.URL.Path, "/admin")
 	if !s.adminAuthorized(r) {
+		if !strings.HasPrefix(path, "/api/") && strings.Contains(r.Header.Get("Accept"), "text/html") {
+			writeHTML(w, http.StatusUnauthorized, adminDeniedHTML)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -40,7 +47,6 @@ func (s *server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	path := strings.TrimPrefix(r.URL.Path, "/admin")
 	if path == "" || path == "/" {
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)

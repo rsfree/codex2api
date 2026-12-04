@@ -207,6 +207,21 @@ func (s *server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// 根路径给浏览器一个入口页。只认 /v1、/admin、/healthz 的话，
+	// 直接访问域名会拿到裸 404，用户不知道面板在哪。
+	if r.URL.Path == "/" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
+		writeHTML(w, http.StatusOK, landingPageHTML)
+		return
+	}
+	// 浏览器无条件请求 /favicon.ico，回 204 而不是让它落进 404 日志噪音。
+	if r.URL.Path == "/favicon.ico" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
 		s.serveAdmin(w, r)
 		return
