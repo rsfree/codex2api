@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func testPoolAccount(id string, pressure float64) *account {
@@ -419,5 +421,51 @@ func TestRunWithAccountPassesThroughWhenPoolDisabled(t *testing.T) {
 		return nil
 	}); err != nil || !called {
 		t.Fatalf("called=%v err=%v", called, err)
+	}
+}
+
+// 13. 池模式下 GET /v1/responses 必须在握手时就拿到账号。
+// 长连接走的是 dialWebSocket，不经过 HTTP 的 runWithAccount；漏了这条
+// 就会返回 401 "request has no account lease"——HTTP 全通、Codex CLI 全挂。
+func TestPoolWebSocketAcquiresAccountLease(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(upstream.Close)
+
+	acc := testPoolAccount("ws", 0)
+	b := newPoolTestBackend(t, upstream.URL, acc)
+	cfg := b.cfg
+	s := &server{cfg: cfg, backend: b, responses: newResponseStore(cfg.MaxStored), chats: newChatStore(cfg.MaxStored)}
+	s.slots = make(chan struct{}, cfg.Concurrency)
+	downstream := httptest.NewServer(s)
+	t.Cleanup(func() { s.closeWebSockets(); downstream.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, downstream.URL+"/v1/responses", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + cfg.APIKey}},
+	})
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	if got := acc.inFlight.Load(); got != 1 {
+		t.Fatalf("in-flight while connected = %d, want 1 (lease must cover the connection)", got)
+	}
+	// 故意用 CloseNow（不发关闭帧）：客户端掉线是最常见的真实情况，
+	// 服务端的关闭握手会等对端回应直到库内 5s 超时，所以这里留 8s。
+	_ = conn.CloseNow()
+
+	deadline := time.Now().Add(8 * time.Second)
+	for acc.inFlight.Load() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("in-flight after close = %d, want lease released", acc.inFlight.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

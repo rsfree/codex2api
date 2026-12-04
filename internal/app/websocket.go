@@ -21,6 +21,29 @@ type websocketBackend interface {
 	dialWebSocket(context.Context, http.Header, string) (*websocket.Conn, string, error)
 }
 
+// websocketLeaseBackend 由池模式的后端实现：长连接要独占一个账号，
+// 而租约必须活到连接关闭，所以不能在 dial 内部就地归还。
+type websocketLeaseBackend interface {
+	acquireWSLease(context.Context) (context.Context, func(error), error)
+}
+
+// acquireWSLease 为一条长连接占用一个账号，返回带租约的 ctx 与归还函数。
+// 单账号模式与已持租约的场景直接透传，归还函数是空操作。
+// finish 必须恰好调用一次：它同时负责汇报这次连接的结果与释放租约。
+func (b *backend) acquireWSLease(ctx context.Context) (context.Context, func(error), error) {
+	if b.pool == nil || leaseFromContext(ctx) != nil {
+		return ctx, func(error) {}, nil
+	}
+	lease, err := b.pool.Acquire(ctx, stickyFromContext(ctx))
+	if err != nil {
+		return ctx, func(error) {}, err
+	}
+	return withLease(ctx, lease), func(err error) {
+		lease.Report(err)
+		lease.Release()
+	}, nil
+}
+
 func (b *backend) dialWebSocket(ctx context.Context, incoming http.Header, query string) (*websocket.Conn, string, error) {
 	target, err := resolveProxyURL(b.cfg.BackendURL, "responses", query)
 	if err != nil {
@@ -109,8 +132,25 @@ func (s *server) websocketResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
-	upstream, token, err := b.dialWebSocket(r.Context(), r.Header, r.URL.RawQuery)
+	// 池模式下先占住一个账号：租约要覆盖整条连接，不能只在 dial 期间持有，
+	// 否则同一账号会被并发超发。汇报只在握手失败时算失败——连接中途断开
+	// 是客户端行为，不该让账号背锅。
+	leaseCtx := r.Context()
+	finishLease := func(error) {}
+	if leaser, ok := s.backend.(websocketLeaseBackend); ok {
+		ctx, finish, err := leaser.acquireWSLease(r.Context())
+		if err != nil {
+			writeBackendError(w, err)
+			return
+		}
+		leaseCtx = ctx
+		finishLease = finish
+	}
+	var leaseErr error
+	defer func() { finishLease(leaseErr) }()
+	upstream, token, err := b.dialWebSocket(leaseCtx, r.Header, r.URL.RawQuery)
 	if err != nil {
+		leaseErr = err
 		writeBackendError(w, err)
 		return
 	}
