@@ -52,7 +52,26 @@ const (
 	retryBaseDelay = 200 * time.Millisecond
 	// A longer server-advised wait is left to the client through Retry-After.
 	maxRetryAdvice = 30 * time.Second
+	// overload 类失败不采信上游的 retry-after。实测（2026-12-04，plus 号）
+	// 上游稳定给 330~360 秒，而同一账号在同一秒内既有 503 又有 200：
+	// 这是逐请求的准入拒绝，不是持续封锁，等 6 分钟等于把一次瞬时抖动
+	// 放大成硬失败。改用本地短退避，上限只留 3 秒。
+	maxOverloadRetryDelay = 3 * time.Second
+	// overload 只多试一次。每次上游尝试都要 6~9 秒才下发拒绝，重试两次
+	// 会把最坏耗时推到 27 秒，逼近客户端默认超时；一次重试已把理论成功率
+	// 从约 50% 提到约 75%，是收益与耗时之间更稳的取舍。
+	maxOverloadRetries = 1
 )
+
+// overloadFailure 判断失败是否属于「上游容量准入拒绝」，而不是额度或请求错误。
+// 这类失败可以立刻重试：拒绝是逐请求随机的，重试收益远高于等待。
+func overloadFailure(code string) bool {
+	switch code {
+	case "server_is_overloaded", "policy_capacity_unavailable", "slow_down":
+		return true
+	}
+	return false
+}
 
 var (
 	errSSELimit    = errors.New("Codex SSE size limit exceeded")
@@ -243,10 +262,14 @@ func (b *backend) reloadCredentials(ctx context.Context) (credentials, error) {
 
 // runWithAccount 是池模式的唯一入口：池关闭时直通，零行为变化。
 func (b *backend) runWithAccount(ctx context.Context, fn func(context.Context) error) error {
-	if b.pool == nil {
-		return fn(ctx)
+	if b.pool != nil {
+		return b.pool.runWithRetry(ctx, fn)
 	}
-	return b.pool.runWithRetry(ctx, fn)
+	err := fn(ctx)
+	// 单账号模式也要写一次尝试记录。否则请求日志只有状态码、没有错误码，
+	// 面板上「失败」无法归因，排障只能去翻会被轮转掉的容器日志。
+	traceFrom(ctx).noteAttempt("", usageTokens{}, 0, err)
+	return err
 }
 
 // preflight 在开始监听前验证凭据可用性。池模式下不再要求有一个预先存在的
@@ -507,15 +530,25 @@ func (b *backend) retryDelay(err error, attempt int) (time.Duration, bool) {
 	}
 	var retry bool
 	switch {
+	case overloadFailure(code):
+		// 容量准入拒绝：无论上游给不给 retry-after 都重试。
+		retry = true
 	case failure.Status == http.StatusTooManyRequests:
 		retry = code == "rate_limit_exceeded" || (code == "" && advice != "")
-	case code == "server_is_overloaded" || code == "policy_capacity_unavailable":
-		retry = advice != ""
 	default:
 		retry = failure.Status >= 500 && failure.Status != http.StatusGatewayTimeout
 	}
 	if !retry {
 		return 0, false
+	}
+	// overload：忽略上游建议，本地短退避。attempt 已经过 MaxRetries 检查，
+	// 所以这里不会越过总尝试次数上限。
+	if overloadFailure(code) {
+		if attempt >= maxOverloadRetries {
+			return 0, false
+		}
+		delay := min(b.cfg.retryBaseDelay<<min(attempt+1, 6), maxOverloadRetryDelay)
+		return time.Duration(float64(delay) * (0.9 + rand.Float64()*0.2)), true
 	}
 	if advice != "" {
 		delay, _ := parseRetryAfter(advice)

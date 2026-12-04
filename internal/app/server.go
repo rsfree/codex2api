@@ -167,6 +167,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// （实测里 6 条 0.1ms 的 favicon 把中位数从 6s 拉到 50ms）。
 		if isArchivePath(r.URL.Path) {
 			state := trace.snapshot()
+			errorCode := state.ErrorCode
+			if errorCode == "" {
+				// 兜底：以真正写给客户端的错误码为准。
+				errorCode = capture.errorCode
+			}
 			entry := s.requests.add(requestLogEntry{
 				At:         started.UnixMilli(),
 				Method:     r.Method,
@@ -180,7 +185,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				TokensOut:  state.TokensOut,
 				Stream:     state.Stream,
 				Attempts:   state.Attempts,
-				ErrorCode:  state.ErrorCode,
+				ErrorCode:  errorCode,
 				ClientIP:   clientIP(r),
 			})
 			// 聚合同步、明细异步：明细丢了不影响账，账丢了面板就瞎了。
@@ -201,6 +206,17 @@ type responseCapture struct {
 	status      int
 	bytes       int64
 	wroteHeader bool
+	// errorCode 是响应体里实际给客户端的错误码。请求日志以它兜底：
+	// 号池层没记到的路径（单账号、collect 提前返回等）也不能在面板上
+	// 只剩一个裸状态码。
+	errorCode string
+}
+
+// noteError 只保留第一个非空错误码，避免后续的兜底文案覆盖真实原因。
+func (w *responseCapture) noteError(code string) {
+	if code != "" && w.errorCode == "" {
+		w.errorCode = code
+	}
 }
 
 func (w *responseCapture) WriteHeader(status int) {
@@ -1134,6 +1150,9 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 func writeError(w http.ResponseWriter, status int, message, typ string, param *string, code any) {
+	if capture, ok := w.(*responseCapture); ok {
+		capture.noteError(stringValue(code))
+	}
 	var p any
 	if param != nil {
 		p = *param
@@ -1141,6 +1160,9 @@ func writeError(w http.ResponseWriter, status int, message, typ string, param *s
 	writeJSON(w, status, map[string]any{"error": map[string]any{"message": message, "type": typ, "param": p, "code": code}})
 }
 func writeBackendError(w http.ResponseWriter, err error) {
+	if capture, ok := w.(*responseCapture); ok {
+		capture.noteError(firstNonEmpty(failureCode(err), "upstream_error"))
+	}
 	var empty *poolEmptyError
 	if errors.As(err, &empty) {
 		// 池内无可用账号属于服务端容量问题，对客户端是 503 而不是 401：

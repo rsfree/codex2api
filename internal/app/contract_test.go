@@ -545,7 +545,6 @@ func TestGoHTTPContractRetriesTransientFailuresBeforeOutput(t *testing.T) {
 		"quota":                 {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "insufficient_quota"})}}, 429},
 		"usage type":            {scriptedAttempt{status: 429, body: `{"error":{"type":"usage_limit_reached","message":"limit"}}`}, 429},
 		"policy":                {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "cyber_policy"})}}, 400},
-		"overload without wait": {scriptedAttempt{events: []map[string]any{failed(map[string]any{"code": "server_is_overloaded"})}}, 503},
 		"long retry advice":     {scriptedAttempt{status: 500, headers: map[string]string{"Retry-After": "120"}, body: `{"error":{"message":"later"}}`}, 500},
 		"http 400":              {scriptedAttempt{status: 400, body: `{"error":{"message":"bad"}}`}, 400},
 	} {
@@ -561,8 +560,20 @@ func TestGoHTTPContractRetriesTransientFailuresBeforeOutput(t *testing.T) {
 		})
 	}
 
-	t.Run("retries stop at the limit", func(t *testing.T) {
-		environment, count := newScriptedAttempts(t, []scriptedAttempt{{events: []map[string]any{serverError}}}, withRetries)
+	// overload 是逐请求的容量准入拒绝，上游即便不给 retry-after 也值得立刻重试；
+	// 实测同一秒内既有 503 又有 200，等上游建议的 350 秒才是真正的浪费。
+	t.Run("retries overload without server advice", func(t *testing.T) {
+		environment, count := newScriptedAttempts(t, []scriptedAttempt{
+			{events: []map[string]any{failed(map[string]any{"code": "server_is_overloaded"})}},
+			success,
+		}, withRetries)
+		environment.json(t, http.MethodPost, "/v1/chat/completions", chat, http.StatusOK)
+		if count.Load() != 2 {
+			t.Fatalf("attempts = %d, want 2", count.Load())
+		}
+	})
+
+	t.Run("retries stop at the limit", func(t *testing.T) {		environment, count := newScriptedAttempts(t, []scriptedAttempt{{events: []map[string]any{serverError}}}, withRetries)
 		document := environment.json(t, http.MethodPost, "/v1/chat/completions", chat, http.StatusBadGateway)
 		if mapAny(document["error"])["code"] != "server_error" || count.Load() != 3 {
 			t.Fatalf("attempts = %d; %#v", count.Load(), document)
