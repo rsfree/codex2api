@@ -471,8 +471,12 @@ function collectWindowKinds(accounts){
 
 /* ---------- 视图切换 ---------- */
 
-function showView(view){
+function showView(view, fromHash){
   currentView = view;
+  // 视图写进 hash：刷新、分享、截图都能直接落到同一页。
+  if (!fromHash){
+    try { history.replaceState(null, "", "#" + view); } catch(e) {}
+  }
   for (const button of $("nav").querySelectorAll("button[data-view]")){
     button.classList.toggle("on", button.dataset.view === view);
   }
@@ -1039,6 +1043,11 @@ $("nav").addEventListener("click", (event) => {
   showView(button.dataset.view);
 });
 
+window.addEventListener("hashchange", () => {
+  const view = (location.hash || "").replace(/^#/, "");
+  if (view && viewMeta[view] && view !== currentView) showView(view, true);
+});
+
 $("submit").onclick = submit;
 $("clear").onclick = () => { $("paste").value = ""; $("feedback").textContent = ""; };
 $("refresh").onclick = () => { tick(); if (currentView === "usage") loadUsage(); };
@@ -1096,6 +1105,12 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden){ clearInterval(timer); timer = null; }
   else if (!timer){ tick(); timer = setInterval(tick, 3000); }
 });
+
+// 支持 #requests / #models 这类直链，刷新后停在同一个视图。
+try {
+  const initial = (location.hash || "").replace(/^#/, "");
+  if (initial && viewMeta[initial]) showView(initial, true);
+} catch(e) {}
 
 tick();
 timer = setInterval(tick, 3000);
