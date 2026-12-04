@@ -68,6 +68,39 @@ func TestConfigEnvironmentOverridesFileValues(t *testing.T) {
 	}
 }
 
+// 状态目录指到卷上时，池文件必须跟着走。默认值是在读环境变量之前按 HOME
+// 算出来的；不重算就会「卷里空、账号丢」——容器重建一次池就没了。
+func TestPoolFilesFollowStateDir(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "data")
+	t.Setenv("OPENAI_VIA_CODEX_STATE_DIR", stateDir)
+
+	cfg := defaultConfig()
+	cfg.applyEnvironment()
+	cfg.rebasePoolPaths()
+
+	if want := filepath.Join(stateDir, "pool", "accounts.json"); cfg.Pool.AccountsFile != want {
+		t.Fatalf("accounts file = %q, want %q", cfg.Pool.AccountsFile, want)
+	}
+	if want := filepath.Join(stateDir, "pool", "usage.json"); cfg.Pool.UsageFile != want {
+		t.Fatalf("usage file = %q, want %q", cfg.Pool.UsageFile, want)
+	}
+}
+
+// 显式指定池文件时不覆盖用户的选择。
+func TestExplicitPoolFileWinsOverStateDir(t *testing.T) {
+	explicit := filepath.Join(t.TempDir(), "somewhere", "accounts.json")
+	t.Setenv("OPENAI_VIA_CODEX_STATE_DIR", filepath.Join(t.TempDir(), "data"))
+	t.Setenv("OPENAI_VIA_CODEX_POOL_ACCOUNTS_FILE", explicit)
+
+	cfg := defaultConfig()
+	cfg.applyEnvironment()
+	cfg.rebasePoolPaths()
+
+	if cfg.Pool.AccountsFile != explicit {
+		t.Fatalf("accounts file = %q, want explicit %q", cfg.Pool.AccountsFile, explicit)
+	}
+}
+
 func TestConfigUsesFullTOMLSyntax(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	data := `[server]

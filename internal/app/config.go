@@ -252,7 +252,27 @@ func loadResolvedConfig(args []string) (config, string, error) {
 		return config{}, "", err
 	}
 	cfg.applyEnvironment()
+	cfg.rebasePoolPaths()
 	return cfg, configPath, nil
+}
+
+// rebasePoolPaths 让池文件跟随最终确定的状态目录。
+//
+// 池路径的默认值是在 defaultConfig() 里按 HOME 算出来的，那时
+// OPENAI_VIA_CODEX_STATE_DIR 与 daemon.state_dir 都还没生效。若不重算，
+// 把状态目录指到卷上（容器里的 /data）会得到「进程用 /data、池文件仍写
+// 在家目录」的结果——卷里永远是空的，容器一重建账号就没了。
+//
+// 只重算仍是默认值的那一项：用户显式配了 *_file 就尊重用户的选择。
+func (c *config) rebasePoolPaths() {
+	base := defaultPoolOptions()
+	poolDir := filepath.Join(c.StateDir, "pool")
+	if c.Pool.AccountsFile == base.AccountsFile {
+		c.Pool.AccountsFile = filepath.Join(poolDir, "accounts.json")
+	}
+	if c.Pool.UsageFile == base.UsageFile {
+		c.Pool.UsageFile = filepath.Join(poolDir, "usage.json")
+	}
 }
 
 func runConfigGenerate(args []string) error {
