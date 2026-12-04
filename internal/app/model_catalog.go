@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// modelInfo 是给面板用的模型画像：能力来自上游 /models 的元数据，
-// 不做本地臆测。上游字段缺失就留空，前端显示「—」而不是编一个值。
+// modelInfo 是给面板用的模型画像：能力来自上游元数据，不做本地臆测。
+// 上游字段缺失就留空，前端显示「—」而不是编一个值。
 type modelInfo struct {
 	Slug            string   `json:"slug"`
 	Title           string   `json:"title,omitempty"`
@@ -32,8 +32,14 @@ type modelCatalogProvider interface {
 	modelCatalog(ctx context.Context) ([]modelInfo, error)
 }
 
-// modelCatalog 拉取上游模型清单并缓存。取不到时返回错误，由调用方
-// 决定是降级展示还是提示，不在这一层编造数据。
+// modelCatalog 返回「本服务暴露的模型」及其能力。
+//
+// 数据来自两个上游端点，职责不同：
+//   - {BackendURL}/models        决定哪些模型真的能调（与 /v1/models 同源）
+//   - {BackendURL 去掉 /codex}/models  能力元数据（max_tokens、thinking_efforts…）
+//
+// 后者是 ChatGPT 前端接口，字段更全但不受 Codex 协议约束，因此它失败
+// 时只降级能力列，不拖垮整张表。
 func (b *backend) modelCatalog(ctx context.Context) ([]modelInfo, error) {
 	b.catalogMu.Lock()
 	if len(b.catalog) > 0 && time.Since(b.catalogAt) < modelCatalogTTL {
@@ -43,6 +49,30 @@ func (b *backend) modelCatalog(ctx context.Context) ([]modelInfo, error) {
 	}
 	b.catalogMu.Unlock()
 
+	var infos []modelInfo
+	err := b.runWithAccount(ctx, func(ctx context.Context) error {
+		listed, err := b.fetchAPIModelList(ctx)
+		if err != nil {
+			return err
+		}
+		capabilities := b.fetchModelCapabilities(ctx)
+		infos = mergeModelCapabilities(listed, capabilities)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(infos) == 0 {
+		return nil, &backendError{502, "Upstream returned an empty model catalog."}
+	}
+	b.catalogMu.Lock()
+	b.catalogAt = time.Now()
+	b.catalog = append([]modelInfo(nil), infos...)
+	b.catalogMu.Unlock()
+	return infos, nil
+}
+
+func (b *backend) fetchAPIModelList(ctx context.Context) ([]modelInfo, error) {
 	var infos []modelInfo
 	err := b.runWithAccount(ctx, func(ctx context.Context) error {
 		resp, err := b.doAuthenticatedWith(ctx, b.client, func(cred credentials) (*http.Request, error) {
@@ -58,26 +88,101 @@ func (b *backend) modelCatalog(ctx context.Context) ([]modelInfo, error) {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
-			return &backendError{resp.StatusCode, "Upstream model catalog is unavailable."}
+			return &backendError{resp.StatusCode, "Upstream model list is unavailable."}
 		}
 		var doc map[string]any
 		if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
 			return err
 		}
-		infos = parseModelCatalog(doc["models"])
+		for _, raw := range sliceAny(doc["models"]) {
+			model := mapAny(raw)
+			slug := stringValue(model["slug"])
+			if slug == "" || !boolValue(model["supported_in_api"]) {
+				continue
+			}
+			if visibility := stringValue(model["visibility"]); visibility != "" && visibility != "list" {
+				continue
+			}
+			infos = append(infos, modelInfo{Slug: slug, APIVisible: true})
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(infos) == 0 {
-		return nil, &backendError{502, "Upstream returned an empty model catalog."}
-	}
-	b.catalogMu.Lock()
-	b.catalogAt = time.Now()
-	b.catalog = append([]modelInfo(nil), infos...)
-	b.catalogMu.Unlock()
 	return infos, nil
+}
+
+// capabilityURL 指向 ChatGPT 的模型目录端点（去掉 Codex 后端前缀）。
+// 自建后端没有 /codex 后缀时返回空，表示没有能力源可用。
+func (b *backend) capabilityURL() string {
+	base := strings.TrimSuffix(b.cfg.BackendURL, "/codex")
+	if base == b.cfg.BackendURL {
+		return ""
+	}
+	return base + "/models?client_version=" + url.QueryEscape(b.cfg.ClientVersion)
+}
+
+func (b *backend) fetchModelCapabilities(ctx context.Context) map[string]modelInfo {
+	endpoint := b.capabilityURL()
+	if endpoint == "" {
+		return nil
+	}
+	out := map[string]modelInfo{}
+	_ = b.runWithAccount(ctx, func(ctx context.Context) error {
+		resp, err := b.doAuthenticatedWith(ctx, b.client, func(cred credentials) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, err
+			}
+			req.Header = b.headers(cred, false, "")
+			return req, nil
+		})
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			return &backendError{resp.StatusCode, "capability catalog unavailable"}
+		}
+		var doc map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+			return err
+		}
+		for _, info := range parseModelCatalog(doc["models"]) {
+			out[normalizeModelSlug(info.Slug)] = info
+		}
+		return nil
+	})
+	return out
+}
+
+// mergeModelCapabilities 用能力表补齐 API 清单。两个端点的命名不一致
+// （连字符 vs 点号、-wm 后缀），所以按归一化键匹配，匹配不上只留清单本身。
+func mergeModelCapabilities(listed []modelInfo, capabilities map[string]modelInfo) []modelInfo {
+	out := make([]modelInfo, 0, len(listed))
+	for _, item := range listed {
+		merged := item
+		if extra, ok := capabilities[normalizeModelSlug(item.Slug)]; ok {
+			merged.Title = extra.Title
+			merged.Description = extra.Description
+			merged.MaxTokens = extra.MaxTokens
+			merged.ReasoningType = extra.ReasoningType
+			merged.ThinkingEfforts = extra.ThinkingEfforts
+			merged.Tools = extra.Tools
+			merged.WorkMode = extra.WorkMode
+		}
+		out = append(out, merged)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
+	return out
+}
+
+func normalizeModelSlug(slug string) string {
+	normalized := strings.ToLower(strings.TrimSpace(slug))
+	normalized = strings.TrimSuffix(normalized, "-wm")
+	normalized = strings.ReplaceAll(normalized, ".", "-")
+	return normalized
 }
 
 // adminModels 把「模型能力」（上游元数据）与「实测表现」（请求日志样本）
@@ -106,12 +211,6 @@ func (s *server) adminModels(r *http.Request) map[string]any {
 		payload["error"] = "upstream model catalog is temporarily unavailable"
 		return payload
 	}
-	sort.Slice(infos, func(i, j int) bool {
-		if infos[i].APIVisible != infos[j].APIVisible {
-			return infos[i].APIVisible
-		}
-		return infos[i].Slug < infos[j].Slug
-	})
 	payload["models"] = infos
 	payload["degraded"] = false
 	payload["error"] = ""

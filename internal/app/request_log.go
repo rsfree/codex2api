@@ -254,7 +254,9 @@ func (t *requestTrace) noteAttempt(account string, tokens usageTokens, ttft time
 		t.tokensIn = tokens.Input
 		t.tokensOut = tokens.Output
 	}
-	if ttft > 0 {
+	// 首字只对成功请求有意义：失败时上游可能只发了一个 error 事件，
+	// 把它当 TTFT 会让人误以为模型已经开始吐字。
+	if err == nil && ttft > 0 {
 		t.ttft = ttft
 	}
 	if err != nil {

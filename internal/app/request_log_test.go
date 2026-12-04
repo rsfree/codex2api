@@ -204,3 +204,61 @@ func TestClientIPPrecedence(t *testing.T) {
 		t.Fatalf("x-forwarded-for = %q", got)
 	}
 }
+
+// 两个上游端点的模型命名不一致，合并必须能对上号。
+func TestMergeModelCapabilities(t *testing.T) {
+	listed := []modelInfo{
+		{Slug: "gpt-6.2-sol", APIVisible: true},
+		{Slug: "gpt-5.6-luna", APIVisible: true},
+		{Slug: "unknown-model", APIVisible: true},
+	}
+	capabilities := map[string]modelInfo{
+		normalizeModelSlug("gpt-6.2-sol-wm"): {
+			Slug: "gpt-6.2-sol-wm", Title: "GPT 6.2 Sol", MaxTokens: 262144,
+			ReasoningType: "reasoning", ThinkingEfforts: []string{"Standard"}, WorkMode: true,
+		},
+		normalizeModelSlug("gpt-5.6-luna-wm"): {
+			Slug: "gpt-5.6-luna-wm", MaxTokens: 262144,
+		},
+	}
+	merged := mergeModelCapabilities(listed, capabilities)
+	if len(merged) != 3 {
+		t.Fatalf("len = %d, want 3", len(merged))
+	}
+	bySlug := map[string]modelInfo{}
+	for _, m := range merged {
+		bySlug[m.Slug] = m
+	}
+	sol := bySlug["gpt-6.2-sol"]
+	if sol.MaxTokens != 262144 || sol.Title != "GPT 6.2 Sol" || !sol.WorkMode {
+		t.Fatalf("sol = %+v, want capabilities merged", sol)
+	}
+	if !sol.APIVisible {
+		t.Fatal("api_visible must survive the merge")
+	}
+	if bySlug["gpt-5.6-luna"].MaxTokens != 262144 {
+		t.Fatalf("luna = %+v", bySlug["gpt-5.6-luna"])
+	}
+	// 匹配不上就只保留清单，不能凭空造能力。
+	if unknown := bySlug["unknown-model"]; unknown.MaxTokens != 0 || unknown.Title != "" {
+		t.Fatalf("unknown = %+v, want no invented capabilities", unknown)
+	}
+	// 输出按 slug 排序，前端表格才稳定。
+	if merged[0].Slug != "gpt-5.6-luna" {
+		t.Fatalf("first = %q, want sorted output", merged[0].Slug)
+	}
+}
+
+func TestNormalizeModelSlug(t *testing.T) {
+	cases := map[string]string{
+		"gpt-6.2-sol":     "gpt-6-2-sol",
+		"gpt-6.2-sol-wm":  "gpt-6-2-sol",
+		"GPT-5.6-LUNA":    "gpt-5-6-luna",
+		"gpt-5.6-luna-wm": "gpt-5-6-luna",
+	}
+	for in, want := range cases {
+		if got := normalizeModelSlug(in); got != want {
+			t.Fatalf("normalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
