@@ -80,19 +80,9 @@ func (s *server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	case route == "usage" && r.Method == http.MethodGet:
 		s.adminUsage(w, r)
 	case route == "requests" && r.Method == http.MethodGet:
-		query := r.URL.Query()
-		limit := positiveInt(query.Get("limit"))
-		if limit == 0 {
-			limit = 200
-		}
-		if limit > requestLogCapacity {
-			limit = requestLogCapacity
-		}
-		entries := s.requests.recent(limit, query.Get("model"), query.Get("status") == "failed")
-		if entries == nil {
-			entries = []requestLogEntry{}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"requests": entries})
+		s.adminRequests(w, r)
+	case route == "stats" && r.Method == http.MethodGet:
+		s.adminStats(w, r)
 	case route == "models" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, s.adminModels(r))
 	case route == "events" && r.Method == http.MethodGet:
@@ -268,6 +258,120 @@ func (s *server) adminUpdateAccount(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "updated", "id": id})
+}
+
+// adminRequests 有两种数据源，界限必须清晰：
+//   - 不带 day：内存环形缓冲，实时但只有最近 500 条；
+//   - 带 day：磁盘明细，覆盖 7 天，offset 从最新一条往回翻页。
+//
+// 面板默认走内存，用户选日期才落到磁盘，避免每次轮询都扫文件。
+func (s *server) adminRequests(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	limit := positiveInt(query.Get("limit"))
+	if limit == 0 {
+		limit = 200
+	}
+	if limit > 2000 {
+		limit = 2000
+	}
+	offset := positiveInt(query.Get("offset"))
+	model := strings.TrimSpace(query.Get("model"))
+	onlyFailed := query.Get("status") == "failed"
+	day := strings.TrimSpace(query.Get("day"))
+
+	detailDays := []string{}
+	if s.archive != nil {
+		detailDays = s.archive.detailDays()
+	}
+
+	if day != "" {
+		if s.archive == nil {
+			adminError(w, http.StatusServiceUnavailable, "request archive is disabled")
+			return
+		}
+		entries, total, err := s.archive.detailPage(day, limit, offset, model, onlyFailed)
+		if err != nil {
+			adminError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"requests": entries,
+			"total":    total,
+			"day":      day,
+			"offset":   offset,
+			"limit":    limit,
+			"days":     detailDays,
+			"source":   "archive",
+		})
+		return
+	}
+
+	want := limit + offset
+	if want > requestLogCapacity {
+		want = requestLogCapacity
+	}
+	entries := s.requests.recent(want, model, onlyFailed)
+	if entries == nil {
+		entries = []requestLogEntry{}
+	}
+	total := len(entries)
+	if offset > 0 {
+		if offset < len(entries) {
+			entries = entries[offset:]
+		} else {
+			entries = []requestLogEntry{}
+		}
+	}
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"requests":    entries,
+		"total":       total,
+		"offset":      offset,
+		"limit":       limit,
+		"days":        detailDays,
+		"source":      "memory",
+		"memory_size": requestLogCapacity,
+	})
+}
+
+// adminStats 读永久聚合。它回答的是「历史趋势」，与「刚才发生了什么」
+// 是两个问题，所以单独开一个端点，不和 /requests 混在一起。
+func (s *server) adminStats(w http.ResponseWriter, r *http.Request) {
+	windowDays := 0
+	switch strings.TrimSpace(r.URL.Query().Get("days")) {
+	case "", "0", "all":
+		windowDays = 0
+	case "7":
+		windowDays = 7
+	case "30":
+		windowDays = 30
+	case "90":
+		windowDays = 90
+	default:
+		adminError(w, http.StatusBadRequest, "days must be 7, 30, 90 or all")
+		return
+	}
+	if s.archive == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled":               false,
+			"window_days":           windowDays,
+			"retention_detail_days": detailRetentionDays,
+			"detail_days":           []string{},
+			"summary":               aggregateSummary{Days: []aggregateDayRow{}, Models: []aggregateModelRow{}, Accounts: []aggregateAccountRow{}},
+		})
+		return
+	}
+	summary := s.archive.summarize(time.Now(), windowDays)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":               true,
+		"window_days":           windowDays,
+		"retention_detail_days": detailRetentionDays,
+		"detail_days":           s.archive.detailDays(),
+		"dropped_detail":        s.archive.droppedCount(),
+		"summary":               summary,
+	})
 }
 
 func (s *server) adminUsage(w http.ResponseWriter, r *http.Request) {

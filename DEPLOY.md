@@ -142,6 +142,21 @@ volumes:
 
 `/data/pool/accounts.json` 里是明文 refresh_token。宿主机目录权限建议 `700`，并且**不要**放进任何同步盘或备份到公开位置。
 
+请求数据分成两类，保留策略不同：
+
+| 路径 | 内容 | 保留 | 说明 |
+|---|---|---|---|
+| `/data/pool/accounts.json` | 账号凭据、配额快照 | 永久 | 明文 refresh_token，权限 0600 |
+| `/data/pool/usage.json` | 每账号累计用量 + 168 小时桶 | 永久（桶滚动） | 重启不丢 |
+| `/data/requests/YYYY-MM-DD.jsonl` | 逐条请求明细 | **7 天** | 每行一条 JSON，过期文件自动删除 |
+| `/data/aggregates-YYYY.json` | 按天 / 模型 / 账号聚合 | **永久** | 面板历史趋势、模型实测数据源 |
+
+聚合每 30 秒落盘一次（原子写 + rename），进程收到 SIGTERM 时会先排空再退出。明细异步写入，队列积压时丢弃并计数（`/admin/api/stats` 的 `dropped_detail` 可见），**聚合不受影响**——丢轨迹不丢账。
+
+单日明细文件上限 256MB，超过后只停止写明细。若磁盘吃紧，可以直接删除 `/data/requests/` 下的旧文件，聚合与面板不受影响。
+
+备份建议：`pool/`（凭据与用量）+ `aggregates-*.json`（历史统计）必须备；`requests/` 可不备。
+
 ---
 
 ## 6. 验证清单

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,8 +127,8 @@ func TestAdminRequestsEmptyIsArray(t *testing.T) {
 	s, _ := newAdminTestServer(t, "s3cret")
 	s.requests = newRequestLogRing(10)
 	recorder := adminRequest(t, s, http.MethodGet, "/admin/api/requests", "", "s3cret")
-	if got := recorder.Body.String(); got != "{\"requests\":[]}\n" {
-		t.Fatalf("body = %q, want an empty JSON array", got)
+	if !strings.Contains(recorder.Body.String(), `"requests":[]`) {
+		t.Fatalf("body = %q, want an empty JSON array", recorder.Body.String())
 	}
 }
 

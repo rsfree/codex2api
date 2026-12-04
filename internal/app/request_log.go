@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// requestLogCapacity 是内存环形缓冲的容量。面板只展示最近若干条，
-// 请求日志不是审计账本——重启即丢是刻意的，避免无界内存增长。
+// requestLogCapacity 是内存环形缓冲的容量。它只承担两件事：面板的
+// 实时视图，以及重启后从最近一天明细回填的首屏。长期历史在
+// requestArchive 里，环形缓冲本身不承担账本职责。
 const requestLogCapacity = 500
 
 // requestLogEntry 是一条已完成的请求。字段刻意保持扁平：
@@ -51,9 +52,11 @@ func newRequestLogRing(size int) *requestLogRing {
 	return &requestLogRing{buf: make([]requestLogEntry, size)}
 }
 
-func (r *requestLogRing) add(entry requestLogEntry) {
+// add 返回写入后的条目（含分配的 Seq）。调用方拿它去落盘，
+// 明细里的 Seq 才能与内存视图对得上。
+func (r *requestLogRing) add(entry requestLogEntry) requestLogEntry {
 	if r == nil {
-		return
+		return entry
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -64,6 +67,7 @@ func (r *requestLogRing) add(entry requestLogEntry) {
 	if r.next == 0 {
 		r.full = true
 	}
+	return entry
 }
 
 // entries 返回缓冲区内容，按时间倒序。

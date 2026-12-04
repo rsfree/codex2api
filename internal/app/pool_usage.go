@@ -103,7 +103,9 @@ func (s *usageState) account(id string) *accountUsage {
 
 // bucketFor 返回当前小时的桶，必要时创建并裁剪历史。
 func (s *usageState) bucketFor(now time.Time) *usageBucket {
-	hour := now.Format("2006-01-02T15")
+	// 用 logTZ 而不是容器本地时区：镜像默认 UTC，按 UTC 切小时会让
+	// 面板的小时图整体偏 8 小时。
+	hour := hourKeyOf(now)
 	for i := range s.Buckets {
 		if s.Buckets[i].Hour == hour {
 			return &s.Buckets[i]
@@ -258,7 +260,7 @@ func (t *usageTracker) window(now time.Time, span time.Duration) []usageBucket {
 	}
 	// 只保留截止到 now 所在小时的桶：now 早于最新桶时（例如回放历史数据）
 	// 不能把未来的桶算进来。
-	current := now.Format("2006-01-02T15")
+	current := hourKeyOf(now)
 	end := 0
 	for i := range t.state.Buckets {
 		if t.state.Buckets[i].Hour <= current {

@@ -210,17 +210,38 @@ func normalizeModelSlug(slug string) string {
 // 不假装能力矩阵存在。
 func (s *server) adminModels(r *http.Request) map[string]any {
 	stats := []modelStat{}
-	if s.requests != nil {
-		stats = s.requests.modelStats()
-		if stats == nil {
-			stats = []modelStat{}
+	// 优先用永久聚合：它覆盖全生命周期，不受内存 500 条限制。
+	// 归档不可用时退回环形缓冲，并在 payload 里标明统计口径。
+	scope := "memory"
+	if s.archive != nil {
+		scope = "all"
+		for _, row := range s.archive.summarize(time.Now(), 0).Models {
+			stats = append(stats, modelStat{
+				Model:       row.Model,
+				Requests:    int(row.Requests),
+				Failed:      int(row.Failed),
+				SuccessRate: row.SuccessRate,
+				P50Ms:       row.P50Ms,
+				P95Ms:       row.P95Ms,
+				AvgTTFTMs:   row.AvgTTFTMs,
+				TokensIn:    row.TokensIn,
+				TokensOut:   row.TokensOut,
+				LastError:   row.LastError,
+				LastAt:      row.LastAt,
+			})
 		}
+	} else if s.requests != nil {
+		stats = s.requests.modelStats()
+	}
+	if stats == nil {
+		stats = []modelStat{}
 	}
 	payload := map[string]any{
-		"models":   []modelInfo{},
-		"stats":    stats,
-		"degraded": true,
-		"error":    "model catalog is not available",
+		"models":      []modelInfo{},
+		"stats":       stats,
+		"stats_scope": scope,
+		"degraded":    true,
+		"error":       "model catalog is not available",
 	}
 	provider, ok := s.backend.(modelCatalogProvider)
 	if !ok {

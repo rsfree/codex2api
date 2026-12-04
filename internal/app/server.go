@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -32,9 +33,10 @@ type server struct {
 	chats     *chatStore
 	slots     chan struct{}
 	// pool 仅在 pool.enabled=true 时非空；为空时 /admin 一律 404。
-	pool      *accountPool
+	pool *accountPool
 	// requests 是管理面板的请求日志环形缓冲（内存，重启即丢）。
 	requests  *requestLogRing
+	archive   *requestArchive
 	wsMu      sync.Mutex
 	wsWG      sync.WaitGroup
 	wsCancels map[*websocket.Conn]websocketLifecycle
@@ -61,6 +63,15 @@ func serve(cfg config, version string) error {
 		return err
 	}
 	s := &server{cfg: cfg, backend: b, responses: newResponseStore(cfg.MaxStored), chats: newChatStore(cfg.MaxStored), requests: newRequestLogRing(requestLogCapacity)}
+	// 归档目录跟随池文件所在目录：容器里就是那个已挂载的 /data 卷。
+	// 归档打不开只降级为纯内存视图，不阻断服务启动。
+	if archive, archiveErr := newRequestArchive(filepath.Dir(cfg.Pool.UsageFile)); archiveErr != nil {
+		log.Printf("request_archive.disabled error=%v", archiveErr)
+	} else {
+		s.archive = archive
+		archive.loadRecentDetails(s.requests, requestLogCapacity)
+		defer archive.Close()
+	}
 	s.pool = b.pool
 	if s.pool != nil {
 		defer s.pool.stopBackground()
@@ -154,7 +165,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// 面板自身的轮询不进日志：否则每 5 秒的管理请求会把真实流量淹掉。
 		if r.URL.Path != "/healthz" && !strings.HasPrefix(r.URL.Path, "/admin") {
 			state := trace.snapshot()
-			s.requests.add(requestLogEntry{
+			entry := s.requests.add(requestLogEntry{
 				At:         started.UnixMilli(),
 				Method:     r.Method,
 				Path:       path,
@@ -170,6 +181,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ErrorCode:  state.ErrorCode,
 				ClientIP:   clientIP(r),
 			})
+			// 聚合同步、明细异步：明细丢了不影响账，账丢了面板就瞎了。
+			s.archive.record(entry)
 		}
 	}()
 	s.serveHTTP(capture, r)
